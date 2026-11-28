@@ -19,6 +19,12 @@ export async function GET(
       error instanceof Error && error.message
         ? error.message
         : '暂时无法发起登录，请检查服务端配置'
-    return NextResponse.json({ message }, { status: 500 })
+
+    const loginUrl = new URL('/login', _request.url)
+    // 自动处理中文和特殊字符的编码
+    loginUrl.searchParams.set('loginError', message)
+    const response = NextResponse.redirect(loginUrl)
+    response.headers.set('Cache-Control', 'no-store')
+    return response
   }
 }

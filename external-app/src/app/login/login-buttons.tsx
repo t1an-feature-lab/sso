@@ -4,9 +4,24 @@ import { useEffect, useState, type MouseEvent } from 'react'
 import { Button } from '@astryxdesign/core/Button'
 import { VStack } from '@astryxdesign/core/Layout'
 import type { Provider } from '@/common/provider'
+import { useAppToast } from '@/components/app-toast'
 
 export default function LoginButtons() {
+  const toast = useAppToast()
   const [loadingProvider, setLoadingProvider] = useState<Provider | null>(null)
+
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const message = url.searchParams.get('loginError')
+
+    if (!message) return
+
+    // 先消费结果，避免刷新或开发模式重复触发提示
+    url.searchParams.delete('loginError')
+    window.history.replaceState(window.history.state, '', url.toString())
+
+    toast({ type: 'error', body: message })
+  }, [toast])
 
   useEffect(() => {
     const resetLoading = () => setLoadingProvider(null)
