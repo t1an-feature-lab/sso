@@ -7,7 +7,7 @@ import { db } from "../db";
 
 const applicationSelect = {
   id: true, ownerId: true, owner: { select: { username: true } }, name: true, clientId: true,
-  redirectUris: true, scopes: true, homepage: true, status: true, createdAt: true, logoUpdatedAt: true,
+  redirectUris: true, homepage: true, status: true, createdAt: true, logoUpdatedAt: true,
 } satisfies Prisma.ApplicationSelect;
 
 function serializeApplication(row: Prisma.ApplicationGetPayload<{ select: typeof applicationSelect }>): ClientApplication {

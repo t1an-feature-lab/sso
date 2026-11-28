@@ -64,7 +64,6 @@ model Application {
   name           String                         @db.VarChar(80)
   clientId       String                         @unique @map("client_id")
   redirectUris   String[]                       @map("redirect_uris")
-  scopes         String[]                       @default(["openid", "profile", "email"])
   homepage       String
   status         ApplicationStatus              @default(active)
   logoData       Bytes?                         @map("logo_data")

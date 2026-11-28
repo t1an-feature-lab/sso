@@ -19,7 +19,6 @@ export type ClientApplication = {
   clientId: string;
   logoUrl: string;
   redirectUris: string[];
-  scopes: string[];
   homepage: string;
   status: "active" | "disabled";
   createdAt: string;

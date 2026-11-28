@@ -21,7 +21,6 @@ async function validateApplication(formData: FormData) {
   const status = value(formData, "status") || "active";
   const redirectUri = value(formData, "redirectUris");
   const redirectUris = redirectUri ? [redirectUri] : [];
-  const scopes = ["openid", "profile", "email"];
   const fieldErrors: Record<string, string> = {};
   if (!name || name.length > 80) fieldErrors.name = "请输入 1–80 个字符的应用名称";
   if (status !== "active" && status !== "disabled") fieldErrors.status = "请选择有效的应用状态";
@@ -40,7 +39,7 @@ async function validateApplication(formData: FormData) {
   if (!homepage || !validUrl(homepage)) fieldErrors.homepage = "请输入有效的 HTTP 或 HTTPS 首页地址";
   const logo = await readLogo(formData);
   if (logo && "error" in logo) fieldErrors.logo = logo.error;
-  return { name, homepage, status, redirectUris, scopes, fieldErrors, logo: logo && "data" in logo ? logo : null };
+  return { name, homepage, status, redirectUris, fieldErrors, logo: logo && "data" in logo ? logo : null };
 }
 
 function refreshApplications() {
@@ -58,7 +57,7 @@ export async function createApplicationAction(_previous: ActionState, formData: 
     await db.application.create({ data: {
       id, ownerId: user.id, name: application.name,
       clientId: randomBytes(16).toString("hex"),
-      redirectUris: application.redirectUris, scopes: application.scopes,
+      redirectUris: application.redirectUris,
       homepage: application.homepage, status: application.status === "disabled" ? "disabled" : "active",
       ...(application.logo ? {
         logoData: new Uint8Array(application.logo.data), logoMime: application.logo.mime, logoUpdatedAt: new Date(),

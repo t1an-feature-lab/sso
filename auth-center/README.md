@@ -17,6 +17,10 @@ pnpm --filter auth-center db:seed
 
 主要数据表为 `users`、`sessions`、`applications`、`client_secrets`、`user_application_authorizations` 和 `application_tokens`
 
+应用注册只保存应用配置，`user_application_authorizations.scopes` 使用字符串数组保存用户实际同意的权限
+
+OAuth/OIDC 授权、令牌和用户信息接口目前为占位实现，后续授权流程由接入方通过 `scope` 参数按需申请权限，确认后将实际同意的权限写入授权记录
+
 内部子应用页面目前保留前端占位
 
 - 修改模型后执行 `pnpm --filter auth-center exec prisma migrate dev --name <变更名称>` 创建并应用迁移
