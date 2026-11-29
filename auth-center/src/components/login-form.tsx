@@ -14,7 +14,7 @@ function ErrorIcon() {
   );
 }
 
-export function LoginForm({ next }: { next: string }) {
+export function LoginForm({ next, backHref }: { next: string; backHref?: string }) {
   const [state, action, pending] = useActionState<ActionState, FormData>(loginAction, {});
   const [account, setAccount] = useState("");
   const [password, setPassword] = useState("");
@@ -134,6 +134,16 @@ export function LoginForm({ next }: { next: string }) {
       <p className="login-helper">未注册的手机号将自动创建账号</p>
 
       <div className="login-form-actions">
+        {backHref && (
+          <Button
+            href={backHref}
+            label="返回账号选择"
+            variant="ghost"
+            size="lg"
+            isDisabled={pending}
+            className="login-back-button"
+          />
+        )}
         <Button
           label={pending ? "正在登录…" : "登录 / 注册"}
           type="submit"

@@ -6,6 +6,7 @@ import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Divider } from "@astryxdesign/core/Divider";
+import { FieldLabel } from "@astryxdesign/core/Field";
 import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -46,7 +47,10 @@ export function ApplicationForm({
   const toast = useAppToast();
   const [name, setName] = useState(application?.name ?? "");
   const [homepage, setHomepage] = useState(application?.homepage ?? "");
-  const [redirectUris, setRedirectUris] = useState(application?.redirectUris[0] ?? "");
+  const [redirectUris, setRedirectUris] = useState(() =>
+    (application?.redirectUris.length ? application.redirectUris : [""])
+      .map((value, id) => ({ id, value })),
+  );
   const [enabled, setEnabled] = useState(application?.status !== "disabled");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
@@ -57,23 +61,42 @@ export function ApplicationForm({
   const panelId = useId();
   const submissionPending = useRef(false);
   const titleId = useId();
+  const redirectUriLabelId = useId();
+  const nextRedirectUriId = useRef(redirectUris.length);
   const formRef = useRef<HTMLFormElement>(null);
-  const errorFocus = useRef<string | undefined>(undefined);
+  const focusSelector = useRef<string | undefined>(undefined);
   const status = (field: string) => errors[field] ? { type: "error" as const, message: errors[field] } : undefined;
+  const redirectUriInputId = (id: number) => `${redirectUriLabelId}-${id}`;
 
   useEffect(() => {
-    if (errorFocus.current) {
-      const selector = errorFocus.current === "logo"
-        ? "[data-logo-field] button"
-        : `[name="${errorFocus.current}"]`;
-      formRef.current?.querySelector<HTMLElement>(selector)?.focus();
-      errorFocus.current = undefined;
+    if (focusSelector.current) {
+      formRef.current?.querySelector<HTMLElement>(focusSelector.current)?.focus();
+      focusSelector.current = undefined;
     }
-  }, [errors]);
+  }, [errors, redirectUris]);
 
   function update(field: string, value: string, setter: (value: string) => void) {
     setter(value);
     if (errors[field]) setErrors((previous) => ({ ...previous, [field]: "" }));
+  }
+
+  function addRedirectUri() {
+    const id = nextRedirectUriId.current++;
+    focusSelector.current = `[id="${redirectUriInputId(id)}"]`;
+    setRedirectUris((items) => [...items, { id, value: "" }]);
+  }
+
+  function removeRedirectUri(index: number) {
+    const remaining = redirectUris.filter((_, position) => position !== index);
+    if (remaining.length === 0) return;
+
+    focusSelector.current = `[id="${redirectUriInputId(remaining[Math.min(index, remaining.length - 1)].id)}"]`;
+    setRedirectUris(remaining);
+    setErrors((previous) => {
+      const next = { ...previous };
+      delete next[redirectUriInputId(redirectUris[index].id)];
+      return next;
+    });
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -89,9 +112,21 @@ export function ApplicationForm({
       const action = application ? updateApplicationAction : createApplicationAction;
       const result: ActionState = await action({}, data);
       if (result.error || result.fieldErrors) {
-        errorFocus.current = ["logo", "name", "homepage", "redirectUris"]
-          .find((field) => result.fieldErrors?.[field]);
-        setErrors(result.fieldErrors ?? {});
+        const fieldErrors = { ...result.fieldErrors };
+        const redirectInputIds = redirectUris.map(({ id }, index) => {
+          const inputId = redirectUriInputId(id);
+          const field = `redirectUris.${index}`;
+          if (fieldErrors[field]) fieldErrors[inputId] = fieldErrors[field];
+          delete fieldErrors[field];
+          return inputId;
+        });
+        const field = ["logo", "name", "homepage", ...redirectInputIds].find((key) => fieldErrors[key]);
+        if (field) {
+          if (field === "logo") focusSelector.current = "[data-logo-field] button";
+          else if (redirectInputIds.includes(field)) focusSelector.current = `[id="${field}"]`;
+          else focusSelector.current = `[name="${field}"]`;
+        }
+        setErrors(fieldErrors);
         toast({ body: result.error ?? "请检查表单信息", type: "error", uniqueID: "application-save" });
         return;
       }
@@ -182,21 +217,58 @@ export function ApplicationForm({
                 isDisabled={pending || deleting}
                 width="100%"
               />
-              <TextInput
-                label="回调地址"
-                htmlName="redirectUris"
-                type="url"
-                value={redirectUris}
-                onChange={(value) => update("redirectUris", value, setRedirectUris)}
-                placeholder="https://example.com/callback"
-                status={status("redirectUris")}
-                isRequired
-                isDisabled={pending || deleting}
-                hasSpellCheck={false}
-                autoCapitalize="none"
-                hasAutoCorrect={false}
-                width="100%"
-              />
+              <VStack gap={2} role="group" aria-labelledby={redirectUriLabelId}>
+                <FieldLabel
+                  label="回调地址"
+                  inputID={redirectUriInputId(redirectUris[0].id)}
+                  labelID={redirectUriLabelId}
+                  isGroupLabel
+                  isRequired
+                  isDisabled={pending || deleting}
+                />
+                {redirectUris.map(({ id, value }, index) => {
+                  const inputId = redirectUriInputId(id);
+                  return (
+                    <HStack key={id} gap={2} vAlign="start">
+                      <StackItem size="fill" style={{ minInlineSize: 0 }}>
+                        <TextInput
+                          id={inputId}
+                          label={`回调地址 ${index + 1}`}
+                          isLabelHidden
+                          htmlName="redirectUris"
+                          type="url"
+                          value={value}
+                          onChange={(next) => update(inputId, next, (value) => {
+                            setRedirectUris((items) => items.map((item) => item.id === id ? { id, value } : item));
+                          })}
+                          placeholder="https://example.com/callback"
+                          status={status(inputId)}
+                          isRequired
+                          isDisabled={pending || deleting}
+                          hasSpellCheck={false}
+                          autoCapitalize="none"
+                          hasAutoCorrect={false}
+                          width="100%"
+                        />
+                      </StackItem>
+                      {redirectUris.length > 1 && (
+                        <Button
+                          type="button"
+                          label={`删除第 ${index + 1} 个回调地址`}
+                          icon={<Icon icon="close" />}
+                          isIconOnly
+                          variant="ghost"
+                          isDisabled={pending || deleting}
+                          onClick={() => removeRedirectUri(index)}
+                        />
+                      )}
+                    </HStack>
+                  );
+                })}
+                <HStack>
+                  <Button type="button" label="添加回调地址" onClick={addRedirectUri} isDisabled={pending || deleting} />
+                </HStack>
+              </VStack>
               {application && <CheckboxInput label="启用应用" value={enabled} onChange={setEnabled} isDisabled={pending || deleting} />}
             </FormLayout>
           </VStack>

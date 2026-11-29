@@ -1,0 +1,238 @@
+@layer components {
+  .login-page {
+    --consent-badge-bg: light-dark(rgba(31, 31, 31, 0.06), rgba(227, 227, 227, 0.1));
+    --consent-avatar-ring: light-dark(rgba(31, 31, 31, 0.08), rgba(255, 255, 255, 0.14));
+  }
+
+  .consent-connection {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 6px;
+  }
+
+  .consent-avatar-frame {
+    display: inline-flex;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    box-shadow: 0 0 0 1px var(--consent-avatar-ring);
+  }
+
+  .consent-connector {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    color: var(--login-text-secondary);
+  }
+
+  .consent-connector svg {
+    display: block;
+  }
+
+  .consent-form {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    align-self: stretch;
+  }
+
+  .consent-fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+
+  .consent-legend {
+    padding: 0 0 12px;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--login-text-secondary);
+  }
+
+  .consent-scope-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 260px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--login-divider) transparent;
+    border-top: 1px solid var(--login-divider);
+    border-bottom: 1px solid var(--login-divider);
+  }
+
+  .consent-scope-item {
+    border-bottom: 1px solid var(--login-divider);
+  }
+
+  .consent-scope-item:last-child {
+    border-bottom: 0;
+  }
+
+  .consent-scope-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    width: 100%;
+    padding: 14px 8px;
+    color: var(--login-text-primary);
+  }
+
+  .consent-scope-option {
+    cursor: pointer;
+    user-select: none;
+    border-radius: 6px;
+    transition: background-color 150ms ease;
+  }
+
+  .consent-scope-option:hover {
+    background-color: var(--login-row-hover);
+  }
+
+  .consent-scope-option:active {
+    background-color: var(--login-row-pressed);
+  }
+
+  .consent-scope-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    color: var(--login-text-secondary);
+    transition: color 150ms ease;
+  }
+
+  .consent-scope-icon svg {
+    display: block;
+  }
+
+  .consent-scope-option:has(.consent-checkbox:checked) .consent-scope-icon {
+    color: var(--login-accent-text);
+  }
+
+  .consent-scope-copy {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .consent-scope-title {
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--login-text-primary);
+    overflow-wrap: anywhere;
+  }
+
+  .consent-scope-desc {
+    font-size: 0.8125rem;
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--login-text-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  .consent-required-badge {
+    flex-shrink: 0;
+    margin-top: 1px;
+    padding: 2px 10px;
+    border-radius: 9999px;
+    background-color: var(--consent-badge-bg);
+    color: var(--login-text-secondary);
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.5;
+  }
+
+  .consent-checkbox {
+    appearance: none;
+    position: relative;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    margin: 2px 0 0;
+    border: 2px solid var(--login-outline);
+    border-radius: 2px;
+    background-color: transparent;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .consent-checkbox:checked {
+    border-color: var(--color-accent);
+    background-color: var(--color-accent);
+  }
+
+  .consent-checkbox:checked::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 1px;
+    width: 5px;
+    height: 9px;
+    border: solid var(--color-on-accent);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+
+  .consent-checkbox:focus-visible {
+    outline: 2px solid var(--login-accent-text);
+    outline-offset: 2px;
+  }
+
+  .consent-empty {
+    padding: 16px 0;
+    border-top: 1px solid var(--login-divider);
+    border-bottom: 1px solid var(--login-divider);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--login-text-secondary);
+  }
+
+  .consent-footnote {
+    margin: 16px 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--login-text-secondary);
+  }
+
+  .consent-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: auto;
+    padding-top: 28px;
+  }
+
+  .consent-deny-button {
+    --color-overlay-hover: var(--login-accent-hover);
+    --color-overlay-pressed: var(--login-accent-pressed);
+    height: 40px;
+    padding-inline: 20px;
+    border-radius: 9999px;
+    color: var(--login-accent-text);
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
+  .consent-allow-button {
+    height: 40px;
+    min-width: 112px;
+    padding-inline: 24px;
+    border-radius: 9999px;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+}

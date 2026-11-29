@@ -53,6 +53,7 @@ export function ConsoleShell({ user, admin = false, children }: { user: PublicUs
       ]
     : [
         { href: "/", label: "OAuth / OIDC 申请", icon: KeyIcon },
+        { href: "/authorized-applications", label: "已授权应用", icon: ApplicationsIcon },
       ];
 
   useEffect(() => {

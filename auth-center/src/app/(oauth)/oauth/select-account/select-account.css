@@ -1,0 +1,91 @@
+@layer components {
+  .account-picker-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+  }
+
+  .account-picker-row {
+    border-bottom: 1px solid var(--login-divider);
+  }
+
+  .account-picker-form {
+    margin: 0;
+  }
+
+  .account-picker-item {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 56px;
+    padding: 12px 8px;
+    border: 0;
+    background-color: transparent;
+    color: var(--login-text-primary);
+    font: inherit;
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 150ms ease, opacity 150ms ease;
+  }
+
+  .account-picker-item:hover:not(:disabled) {
+    background-color: var(--login-row-hover);
+  }
+
+  .account-picker-item:active:not(:disabled) {
+    background-color: var(--login-row-pressed);
+  }
+
+  .account-picker-item:focus-visible {
+    outline: 2px solid var(--login-accent-text);
+    outline-offset: -2px;
+    border-radius: 4px;
+  }
+
+  .account-picker-item:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+
+  .account-picker-leading {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+    color: var(--login-text-secondary);
+  }
+
+  .account-picker-meta {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .account-picker-name {
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--login-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .account-picker-sub {
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--login-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

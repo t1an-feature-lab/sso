@@ -59,20 +59,21 @@ model Session {
 }
 
 model Application {
-  id             String                         @id @default(uuid()) @db.Uuid
-  ownerId        String                         @map("owner_id") @db.Uuid
-  name           String                         @db.VarChar(80)
-  clientId       String                         @unique @map("client_id")
-  redirectUris   String[]                       @map("redirect_uris")
-  homepage       String
-  status         ApplicationStatus              @default(active)
-  logoData       Bytes?                         @map("logo_data")
-  logoMime       String?                        @map("logo_mime")
-  logoUpdatedAt  DateTime?                      @map("logo_updated_at") @db.Timestamptz(3)
-  createdAt      DateTime                       @default(now()) @map("created_at") @db.Timestamptz(3)
-  owner          User                           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  clientSecrets  ClientSecret[]
-  authorizations UserApplicationAuthorization[]
+  id                    String                         @id @default(uuid()) @db.Uuid
+  ownerId               String                         @map("owner_id") @db.Uuid
+  name                  String                         @db.VarChar(80)
+  clientId              String                         @unique @map("client_id")
+  redirectUris          String[]                       @map("redirect_uris")
+  homepage              String
+  status                ApplicationStatus              @default(active)
+  logoData              Bytes?                         @map("logo_data")
+  logoMime              String?                        @map("logo_mime")
+  logoUpdatedAt         DateTime?                      @map("logo_updated_at") @db.Timestamptz(3)
+  createdAt             DateTime                       @default(now()) @map("created_at") @db.Timestamptz(3)
+  owner                 User                           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  clientSecrets         ClientSecret[]
+  authorizations        UserApplicationAuthorization[]
+  authorizationRequests AuthorizationRequest[]
 
   @@index([ownerId])
   @@map("applications")
@@ -96,19 +97,61 @@ model ClientSecret {
 }
 
 model UserApplicationAuthorization {
-  id            String             @id @default(uuid()) @db.Uuid
-  applicationId String             @map("application_id") @db.Uuid
-  userId        String             @map("user_id") @db.Uuid
-  scopes        String[]
-  authorizedAt  DateTime           @default(now()) @map("authorized_at") @db.Timestamptz(3)
-  lastUsedAt    DateTime?          @map("last_used_at") @db.Timestamptz(3)
-  application   Application        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tokens        ApplicationToken[]
+  id                 String              @id @default(uuid()) @db.Uuid
+  applicationId      String              @map("application_id") @db.Uuid
+  userId             String              @map("user_id") @db.Uuid
+  scopes             String[]
+  authorizedAt       DateTime            @default(now()) @map("authorized_at") @db.Timestamptz(3)
+  lastUsedAt         DateTime?           @map("last_used_at") @db.Timestamptz(3)
+  application        Application         @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokens             ApplicationToken[]
+  authorizationCodes AuthorizationCode[]
 
   @@unique([applicationId, userId])
   @@index([userId])
   @@map("user_application_authorizations")
+}
+
+// 记录正在处理的授权请求
+// 应用调用 /oauth/authorize，请求校验通过后
+model AuthorizationRequest {
+  id            String   @id @default(uuid()) @db.Uuid
+  applicationId String   @map("application_id") @db.Uuid
+  browserHash   String   @map("browser_hash") @db.Char(64)
+  sessionHash   String?  @map("session_hash") @db.Char(64)
+  redirectUri   String   @map("redirect_uri")
+  scopes        String[]
+  state         String? // 第三方应用自己校验
+  nonce         String? // oidc使用，与id token相关
+  codeChallenge String   @map("code_challenge") @db.Char(43) // PKCE
+  prompts       String[]
+  expiresAt     DateTime @map("expires_at") @db.Timestamptz(3)
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+  @@index([expiresAt])
+  @@map("authorization_requests")
+}
+
+// 记录已经签发、可用于换令牌的授权码
+// 用户同意授权，或已有授权覆盖本次请求，服务端签发 code 时
+model AuthorizationCode {
+  codeHash        String    @id @map("code_hash") @db.Char(64) // 授权码的哈希
+  authorizationId String    @map("authorization_id") @db.Uuid
+  redirectUri     String    @map("redirect_uri")
+  scopes          String[]
+  nonce           String?
+  codeChallenge   String    @map("code_challenge") @db.Char(43)
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt          DateTime? @map("used_at") @db.Timestamptz(3)
+
+  authorization UserApplicationAuthorization @relation(fields: [authorizationId], references: [id], onDelete: Cascade)
+
+  @@index([authorizationId])
+  @@index([expiresAt])
+  @@map("authorization_codes")
 }
 
 model ApplicationToken {

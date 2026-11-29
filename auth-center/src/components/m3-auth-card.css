@@ -1,0 +1,106 @@
+@layer components {
+  .login-page {
+    --login-bg: light-dark(#f0f4f9, #1e1f20);
+    --login-surface: light-dark(#ffffff, #0e0e0e);
+    --login-divider: light-dark(#dadce0, #444746);
+    --login-text-primary: light-dark(#1f1f1f, #e3e3e3);
+    --login-text-secondary: light-dark(#444746, #c4c7c5);
+    --login-outline: light-dark(#747775, #8e918f);
+    --login-outline-hover: light-dark(#1f1f1f, #e3e3e3);
+    --login-accent-text: light-dark(var(--color-accent), #8ab4f8);
+    --login-accent-hover: color-mix(in srgb, var(--login-accent-text) 8%, transparent);
+    --login-accent-pressed: color-mix(in srgb, var(--login-accent-text) 14%, transparent);
+    --login-row-hover: light-dark(rgba(31, 31, 31, 0.06), rgba(227, 227, 227, 0.08));
+    --login-row-pressed: light-dark(rgba(31, 31, 31, 0.1), rgba(227, 227, 227, 0.12));
+    --login-error: light-dark(#b3261e, #f2b8b5);
+    background-color: var(--login-bg);
+  }
+
+  .login-card {
+    --_card-radius: var(--radius-page);
+    --color-background-card: var(--login-surface);
+    border: 0;
+    border-radius: var(--radius-page);
+    background-color: var(--login-surface);
+    color: var(--login-text-primary);
+    overflow: hidden;
+  }
+
+  .login-card-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--login-divider);
+  }
+
+  .login-brand-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+
+  .login-brand-icon svg {
+    display: block;
+  }
+
+  .login-header-title {
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1;
+    color: var(--login-text-primary);
+  }
+
+  .login-card-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+    padding: 28px 24px 32px;
+  }
+
+  .login-intro {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .login-title {
+    margin: 0;
+    font-size: 2rem;
+    font-weight: 400;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    color: var(--login-text-primary);
+  }
+
+  .login-subtitle {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.5;
+    color: var(--login-text-primary);
+  }
+
+  .login-destination {
+    color: var(--login-accent-text);
+    font-weight: 500;
+  }
+
+  @media (min-width: 768px) {
+    .login-card-body {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-items: start;
+      column-gap: 48px;
+      row-gap: 0;
+      min-height: 350px;
+      padding: 36px 40px 36px;
+    }
+
+    .login-title {
+      font-size: 2.25rem;
+    }
+  }
+}

@@ -43,6 +43,14 @@ export type AuthorizedApplicationUser = {
   lastUsedAt: string | null;
 };
 
+export type AuthorizedApplication = {
+  id: string;
+  name: string;
+  logoUrl: string;
+  scopes: string[];
+  authorizedAt: string;
+};
+
 export type ClientApplicationDetail = ClientApplication & {
   clientSecrets: ClientSecret[];
   authorizedUsers: AuthorizedApplicationUser[];

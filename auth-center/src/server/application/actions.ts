@@ -19,8 +19,7 @@ async function validateApplication(formData: FormData) {
   const name = value(formData, "name");
   const homepage = value(formData, "homepage");
   const status = value(formData, "status") || "active";
-  const redirectUri = value(formData, "redirectUris");
-  const redirectUris = redirectUri ? [redirectUri] : [];
+  const redirectUris = formData.getAll("redirectUris").map((entry) => typeof entry === "string" ? entry.trim() : "");
   const fieldErrors: Record<string, string> = {};
   if (!name || name.length > 80) fieldErrors.name = "请输入 1–80 个字符的应用名称";
   if (status !== "active" && status !== "disabled") fieldErrors.status = "请选择有效的应用状态";
@@ -33,9 +32,15 @@ async function validateApplication(formData: FormData) {
         (!callback || !uri.includes("#"));
     } catch { return false; }
   };
-  if (!redirectUri || /\s/.test(redirectUri) || !validUrl(redirectUri, true)) {
-    fieldErrors.redirectUris = "请输入一个 HTTPS 回调地址；本地回调可使用 HTTP，地址不能包含片段";
-  }
+  if (redirectUris.length === 0) fieldErrors["redirectUris.0"] = "请至少填写一个回调地址";
+  const seen = new Set<string>();
+  redirectUris.forEach((uri, index) => {
+    const field = `redirectUris.${index}`;
+    if (!uri) fieldErrors[field] = "请输入回调地址";
+    else if (!validUrl(uri, true)) fieldErrors[field] = "请输入 HTTPS 回调地址，本地地址可使用 HTTP，地址不能包含片段";
+    else if (seen.has(uri)) fieldErrors[field] = "此回调地址已填写";
+    else seen.add(uri);
+  });
   if (!homepage || !validUrl(homepage)) fieldErrors.homepage = "请输入有效的 HTTP 或 HTTPS 首页地址";
   const logo = await readLogo(formData);
   if (logo && "error" in logo) fieldErrors.logo = logo.error;
