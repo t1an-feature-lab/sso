@@ -1,11 +1,19 @@
 import { Provider } from '@/common/provider'
 import { createHash, randomBytes } from 'node:crypto'
+import {
+  getAuthCenterOAuthAuthorizationUrl,
+  getAuthCenterOAuthIdentity
+} from './auth-center-oauth'
+import {
+  getAuthCenterOIDCAuthorizationUrl,
+  getAuthCenterOIDCIdentity
+} from './auth-center-oidc'
 import { getGitHubAuthorizationUrl, getGitHubIdentity } from './github'
 import { getGoogleAuthorizationUrl, getGoogleIdentity } from './google'
 import { cookies } from 'next/headers'
 import { findOrCreateUser } from './users'
 import { createSession } from './session'
-import { GitHubTokens, GoogleTokens } from '../models/user'
+import { AuthCenterTokens, GitHubTokens, GoogleTokens } from '../models/user'
 
 type AuthorizationUrlGetter = (
   redirectUri: string,
@@ -16,7 +24,9 @@ type AuthorizationUrlGetter = (
 
 const providerAuthorizationUrl: Record<Provider, AuthorizationUrlGetter> = {
   github: getGitHubAuthorizationUrl,
-  google: getGoogleAuthorizationUrl
+  google: getGoogleAuthorizationUrl,
+  'auth-center-oauth': getAuthCenterOAuthAuthorizationUrl,
+  'auth-center-oidc': getAuthCenterOIDCAuthorizationUrl
 }
 
 export async function beginLogin(provider: Provider): Promise<string> {
@@ -89,11 +99,15 @@ type IdentityGetter = (
   avatarUrl: string | null
   githubTokens?: GitHubTokens
   googleTokens?: GoogleTokens
+  authCenterOAuthTokens?: AuthCenterTokens
+  authCenterOIDCTokens?: AuthCenterTokens
 }>
 
 const providerIdentityGetter: Record<Provider, IdentityGetter> = {
   github: getGitHubIdentity,
-  google: getGoogleIdentity
+  google: getGoogleIdentity,
+  'auth-center-oauth': getAuthCenterOAuthIdentity,
+  'auth-center-oidc': getAuthCenterOIDCIdentity
 }
 
 export async function finishLogin(
@@ -136,6 +150,8 @@ export async function finishLogin(
   if (
     typeof saved !== 'object' ||
     saved === null ||
+    !('provider' in saved) ||
+    saved.provider !== provider ||
     !('state' in saved) ||
     saved.state !== state ||
     !('codeVerifier' in saved) ||

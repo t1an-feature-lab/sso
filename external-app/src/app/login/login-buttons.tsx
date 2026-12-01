@@ -47,6 +47,28 @@ export default function LoginButtons() {
   const googleIconFill = (brand: string) =>
     loadingProvider === 'google' ? 'currentColor' : brand
 
+  const renderAuthCenterIcon = (provider: Provider) => {
+    const isLoading = loadingProvider === provider
+    return (
+      <svg viewBox='2 1 20 22' width={16} height={16} aria-hidden='true'>
+        <path
+          d='M12 2 3.75 5v6c0 5.05 3.52 9.45 8.25 10.5 4.73-1.05 8.25-5.45 8.25-10.5V5L12 2Z'
+          fill={isLoading ? 'currentColor' : 'light-dark(#225bff, #8ab4f8)'}
+        />
+        <circle
+          cx='12'
+          cy='9.6'
+          r='2.25'
+          fill={isLoading ? 'currentColor' : 'light-dark(#fff, #17284a)'}
+        />
+        <path
+          d='M10.85 11.2h2.3l.4 4.1h-3.1l.4-4.1Z'
+          fill={isLoading ? 'currentColor' : 'light-dark(#fff, #17284a)'}
+        />
+      </svg>
+    )
+  }
+
   return (
     <VStack
       gap={3}
@@ -109,6 +131,28 @@ export default function LoginButtons() {
             />
           </svg>
         }
+      />
+      <Button
+        as='a'
+        href='/api/auth/auth-center-oauth/login'
+        isLoading={loadingProvider === 'auth-center-oauth'}
+        isDisabled={loadingProvider !== null && loadingProvider !== 'auth-center-oauth'}
+        onClick={(event) => handleLogin(event, 'auth-center-oauth')}
+        label='Login with Auth Center OAuth'
+        variant='secondary'
+        size='lg'
+        icon={renderAuthCenterIcon('auth-center-oauth')}
+      />
+      <Button
+        as='a'
+        href='/api/auth/auth-center-oidc/login'
+        isLoading={loadingProvider === 'auth-center-oidc'}
+        isDisabled={loadingProvider !== null && loadingProvider !== 'auth-center-oidc'}
+        onClick={(event) => handleLogin(event, 'auth-center-oidc')}
+        label='Login with Auth Center OIDC'
+        variant='secondary'
+        size='lg'
+        icon={renderAuthCenterIcon('auth-center-oidc')}
       />
     </VStack>
   )

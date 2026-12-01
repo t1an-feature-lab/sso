@@ -1,5 +1,10 @@
 import type { Provider } from '@/common/provider'
-import { GitHubTokens, GoogleTokens, User } from '../models/user'
+import {
+  AuthCenterTokens,
+  GitHubTokens,
+  GoogleTokens,
+  User
+} from '../models/user'
 import { getSession } from './session'
 
 type ProviderIdentity = {
@@ -8,6 +13,8 @@ type ProviderIdentity = {
   avatarUrl: string | null
   githubTokens?: GitHubTokens
   googleTokens?: GoogleTokens
+  authCenterOAuthTokens?: AuthCenterTokens
+  authCenterOIDCTokens?: AuthCenterTokens
 }
 
 export async function findOrCreateUser(
@@ -19,7 +26,9 @@ export async function findOrCreateUser(
     username,
     avatarUrl,
     githubTokens = null,
-    googleTokens = null
+    googleTokens = null,
+    authCenterOAuthTokens = null,
+    authCenterOIDCTokens = null
   } = userInfo
   const [user, created] = await User.findOrCreate({
     where: { provider, providerUserId },
@@ -29,7 +38,9 @@ export async function findOrCreateUser(
       username,
       avatarUrl,
       githubTokens,
-      googleTokens
+      googleTokens,
+      authCenterOAuthTokens,
+      authCenterOIDCTokens
     }
   })
 
@@ -48,7 +59,25 @@ export async function findOrCreateUser(
               user.googleTokens?.refreshToken ??
               null
           }
-        : user.googleTokens
+        : user.googleTokens,
+      authCenterOAuthTokens: authCenterOAuthTokens
+        ? {
+            ...authCenterOAuthTokens,
+            refreshToken:
+              authCenterOAuthTokens.refreshToken ??
+              user.authCenterOAuthTokens?.refreshToken ??
+              null
+          }
+        : user.authCenterOAuthTokens,
+      authCenterOIDCTokens: authCenterOIDCTokens
+        ? {
+            ...authCenterOIDCTokens,
+            refreshToken:
+              authCenterOIDCTokens.refreshToken ??
+              user.authCenterOIDCTokens?.refreshToken ??
+              null
+          }
+        : user.authCenterOIDCTokens
     })
   }
 
@@ -63,6 +92,6 @@ export async function getCurrentUser() {
   }
 
   return User.findByPk(session.userId, {
-    attributes: ['id', 'username', 'avatarUrl', 'provider']
+    attributes: ['id', 'username', 'avatarUrl', 'provider', 'providerUserId']
   })
 }

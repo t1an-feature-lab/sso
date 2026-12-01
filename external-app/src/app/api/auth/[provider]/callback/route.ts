@@ -1,4 +1,4 @@
-import { Provider } from '@/common/provider'
+import { getProvider } from '@/common/provider'
 import { finishLogin } from '@/server/auth/flow'
 import { NextResponse } from 'next/server'
 
@@ -6,13 +6,13 @@ import { NextResponse } from 'next/server'
 // iss：https://github.com/login/oauth
 export async function GET(
   _request: Request,
-  { params }: { params: Promise<{ provider: Provider }> }
+  { params }: { params: Promise<{ provider: string }> }
 ) {
   const { provider } = await params
 
   try {
     const { searchParams } = new URL(_request.url)
-    const loginRedirectUrl = await finishLogin(provider, {
+    const loginRedirectUrl = await finishLogin(getProvider(provider), {
       code: searchParams.get('code'), // 服务端用它换取 access token
       state: searchParams.get('state'), // 与登录前保存的值比较，确认属于本次登录（自己应用cookie中取）
       iss: searchParams.get('iss'), // 标识授权服务器，用于防止不同登录提供方之间的混淆

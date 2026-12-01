@@ -4,6 +4,8 @@ import { Avatar } from '@astryxdesign/core/Avatar'
 import { VStack } from '@astryxdesign/core/Layout'
 import { Heading, Text } from '@astryxdesign/core/Text'
 import type { Provider } from '@/common/provider'
+import { getAuthCenterOAuthProfile } from '@/server/auth/auth-center-oauth'
+import { getAuthCenterOIDCProfile } from '@/server/auth/auth-center-oidc'
 import { getGitHubProfile } from '@/server/auth/github'
 import { getGoogleProfile } from '@/server/auth/google'
 
@@ -112,10 +114,80 @@ async function GoogleProfile() {
   )
 }
 
+async function AuthCenterOAuthProfile() {
+  let profile
+  let error = ''
+
+  try {
+    profile = await getAuthCenterOAuthProfile()
+  } catch {
+    error = '暂时无法获取 Auth Center OAuth 资料，请稍后重试或重新授权'
+  }
+
+  if (!profile) {
+    return (
+      <VStack gap={3} hAlign='center' style={{ paddingTop: 24 }}>
+        <Heading level={1} justify='center'>Auth Center OAuth 用户资料</Heading>
+        <Text as='p' role='alert'>
+          {error || '请重新使用 Auth Center OAuth 登录，以获取用户资料'}
+        </Text>
+      </VStack>
+    )
+  }
+
+  return (
+    <AccountProfile
+      id={profile.sub}
+      username={profile.preferred_username || profile.sub}
+      avatarUrl={profile.picture || null}
+      idLabel='Auth Center 用户 ID'
+    />
+  )
+}
+
+async function AuthCenterOIDCProfile() {
+  let profile
+  let error = ''
+
+  try {
+    profile = await getAuthCenterOIDCProfile()
+  } catch {
+    error = '暂时无法获取 Auth Center OIDC 资料，请稍后重试或重新授权'
+  }
+
+  if (!profile) {
+    return (
+      <VStack gap={3} hAlign='center' style={{ paddingTop: 24 }}>
+        <Heading level={1} justify='center'>Auth Center OIDC 用户资料</Heading>
+        <Text as='p' role='alert'>
+          {error || '请重新使用 Auth Center OIDC 登录，以获取用户资料'}
+        </Text>
+      </VStack>
+    )
+  }
+
+  return (
+    <AccountProfile
+      id={profile.sub}
+      username={profile.preferred_username || profile.sub}
+      avatarUrl={profile.picture || null}
+      idLabel='Auth Center 用户 ID'
+    />
+  )
+}
+
 export const profileStrategies: Record<
   Provider,
   { label: string; Component: ComponentType }
 > = {
   github: { label: 'GitHub', Component: GitHubProfile },
-  google: { label: 'Google', Component: GoogleProfile }
+  google: { label: 'Google', Component: GoogleProfile },
+  'auth-center-oauth': {
+    label: 'Auth Center OAuth',
+    Component: AuthCenterOAuthProfile
+  },
+  'auth-center-oidc': {
+    label: 'Auth Center OIDC',
+    Component: AuthCenterOIDCProfile
+  }
 }

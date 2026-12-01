@@ -6,7 +6,7 @@ import {
   type InferAttributes,
   type InferCreationAttributes
 } from 'sequelize'
-import type { Provider } from '@/common/provider'
+import { providers, type Provider } from '@/common/provider'
 import { db } from '../db'
 
 export type GitHubTokens = {
@@ -17,6 +17,12 @@ export type GitHubTokens = {
 }
 
 export type GoogleTokens = {
+  accessToken: string
+  refreshToken: string | null
+  accessTokenExpiresAt: number
+}
+
+export type AuthCenterTokens = {
   accessToken: string
   refreshToken: string | null
   accessTokenExpiresAt: number
@@ -33,56 +39,66 @@ class UserModel extends Model<
   declare avatarUrl: string | null
   declare githubTokens: GitHubTokens | null
   declare googleTokens: GoogleTokens | null
+  declare authCenterOAuthTokens: AuthCenterTokens | null
+  declare authCenterOIDCTokens: AuthCenterTokens | null
   declare createdAt: CreationOptional<Date>
 }
 
-export const User =
-  (db.models.User as typeof UserModel | undefined) ??
-  UserModel.init(
-    {
-      id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
-        primaryKey: true
-      },
-      provider: {
-        type: DataTypes.TEXT,
-        allowNull: false,
-        validate: { isIn: [['github', 'google']] }
-      },
-      providerUserId: {
-        type: DataTypes.TEXT,
-        allowNull: false,
-        validate: { notEmpty: true }
-      },
-      username: {
-        type: DataTypes.TEXT,
-        allowNull: false
-      },
-      avatarUrl: {
-        type: DataTypes.TEXT,
-        allowNull: true
-      },
-      githubTokens: {
-        type: DataTypes.JSONB,
-        allowNull: true
-      },
-      googleTokens: {
-        type: DataTypes.JSONB,
-        allowNull: true
-      },
-      createdAt: {
-        type: DataTypes.DATE,
-        allowNull: false,
-        defaultValue: DataTypes.NOW
-      }
+export const User = UserModel.init(
+  {
+    id: {
+      type: DataTypes.UUID,
+      defaultValue: DataTypes.UUIDV4,
+      primaryKey: true
     },
-    {
-      sequelize: db,
-      modelName: 'User',
-      tableName: 'external-app_users',
-      underscored: true,
-      updatedAt: false,
-      indexes: [{ unique: true, fields: ['provider', 'provider_user_id'] }]
+    provider: {
+      type: DataTypes.TEXT,
+      allowNull: false,
+      validate: { isIn: [[...providers]] }
+    },
+    providerUserId: {
+      type: DataTypes.TEXT,
+      allowNull: false,
+      validate: { notEmpty: true }
+    },
+    username: {
+      type: DataTypes.TEXT,
+      allowNull: false
+    },
+    avatarUrl: {
+      type: DataTypes.TEXT,
+      allowNull: true
+    },
+    githubTokens: {
+      type: DataTypes.JSONB,
+      allowNull: true
+    },
+    googleTokens: {
+      type: DataTypes.JSONB,
+      allowNull: true
+    },
+    authCenterOAuthTokens: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      field: 'auth_center_oauth_tokens'
+    },
+    authCenterOIDCTokens: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      field: 'auth_center_oidc_tokens'
+    },
+    createdAt: {
+      type: DataTypes.DATE,
+      allowNull: false,
+      defaultValue: DataTypes.NOW
     }
-  )
+  },
+  {
+    sequelize: db,
+    modelName: 'User',
+    tableName: 'external-app_users',
+    underscored: true,
+    updatedAt: false,
+    indexes: [{ unique: true, fields: ['provider', 'provider_user_id'] }]
+  }
+)
