@@ -221,7 +221,7 @@ export async function POST(request: Request) {
           })
         }
 
-        // OIDC 授权码换票会额外签发 ID Token
+        // OIDC 授权码换票会额外签发 ID Token，客户端使用公钥验签
         let idToken: string | undefined
         if (isCode && scopes.includes('openid')) {
           const privateKey = createPrivateKey({
@@ -235,6 +235,12 @@ export async function POST(request: Request) {
 
           const iat = Math.floor(now.getTime() / 1000)
           const header = Buffer.from('{"alg":"RS256"}').toString('base64url')
+          const profile = scopes.includes('profile')
+            ? await tx.user.findUnique({
+                where: { id: grant.userId },
+                select: { username: true, avatarUpdatedAt: true }
+              })
+            : null
           const payload = Buffer.from(
             JSON.stringify({
               iss: issuer,
@@ -242,7 +248,11 @@ export async function POST(request: Request) {
               aud: clientId,
               iat,
               exp: iat + 300,
-              ...(nonce !== null ? { nonce } : {})
+              ...(nonce !== null ? { nonce } : {}),
+              ...(profile ? { preferred_username: profile.username } : {}),
+              ...(profile?.avatarUpdatedAt
+                ? { picture: `${issuer}/api/users/${grant.userId}/avatar` }
+                : {})
             })
           ).toString('base64url')
 
@@ -259,6 +269,7 @@ export async function POST(request: Request) {
             expires_in: accessTokenLifetime,
             scope: scopes.join(' '),
             refresh_token: issuedRefreshToken,
+            // oidc专属，oauth返回是undefined，会被过滤
             id_token: idToken
           },
           { headers }

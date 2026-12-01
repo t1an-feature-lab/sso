@@ -1,4 +1,4 @@
 import 'server-only'
 
-export const oauthScopes = ['profile', 'offline_access'] as const
-export const oidcScopes = ['openid', 'profile', 'email', 'offline_access'] as const
+export const oauthScopes = ['profile', 'account', 'offline_access'] as const
+export const oidcScopes = ['openid', 'profile', 'account', 'offline_access'] as const
