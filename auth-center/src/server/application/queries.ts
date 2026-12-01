@@ -45,7 +45,7 @@ export async function getApplication(id: string, scope: "own" | "all" = "own"): 
       authorizations: {
         select: {
           id: true, userId: true, scopes: true, authorizedAt: true, lastUsedAt: true,
-          user: { select: { username: true, phone: true } },
+          user: { select: { username: true, phone: true, avatarUpdatedAt: true } },
         },
         orderBy: [{ authorizedAt: "desc" }, { id: "asc" }],
       },
@@ -65,6 +65,7 @@ export async function getApplication(id: string, scope: "own" | "all" = "own"): 
     authorizedUsers: authorizations.map(({ user, ...authorization }) => ({
       ...authorization,
       username: user.username,
+      avatarUrl: user.avatarUpdatedAt ? `/api/users/${authorization.userId}/avatar?v=${user.avatarUpdatedAt.getTime()}` : "",
       phone: user.phone,
       authorizedAt: authorization.authorizedAt.toISOString(),
       lastUsedAt: authorization.lastUsedAt?.toISOString() ?? null,

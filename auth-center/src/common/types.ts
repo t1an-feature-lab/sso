@@ -37,6 +37,7 @@ export type AuthorizedApplicationUser = {
   id: string;
   userId: string;
   username: string;
+  avatarUrl: string;
   phone: string | null;
   scopes: string[];
   authorizedAt: string;

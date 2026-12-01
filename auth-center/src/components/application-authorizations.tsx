@@ -80,7 +80,7 @@ export function ApplicationAuthorizations({ application, admin = false }: { appl
       width: proportional(1, { minWidth: 160 }),
       renderCell: (user) => (
         <HStack gap={3} vAlign="center">
-          <Avatar name={user.username} size="md" tooltip={false} />
+          <Avatar src={user.avatarUrl || undefined} name={user.username} size="md" tooltip={false} />
           <StackItem size="fill">
             <VStack gap={0.5}>
               <Text type="label" maxLines={1} style={{ minInlineSize: 0, maxInlineSize: "15rem" }}>{user.username}</Text>
