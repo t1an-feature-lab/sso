@@ -14,9 +14,9 @@ export function GET() {
         // 使用算法，与发现文档一致，写 RS256
         alg: 'RS256',
         // 钥匙的编号，ID Token 头部带同一个编号，接入方才知道用清单里的哪一把
-        kid: '11cf7d242daee1a9d134351643b3996fc195cf6f',
+        kid: 'd25f2abf4e9e56302dfc23aebd7819c9178ff05f',
         // RSA 公钥的模数
-        n: 'yskopZLXUu9XULEdCtfKVvLwoPVOWU3RyFFVBPoWSH05ag8Zkzd_aE40QXtyMaGulBKh2Nbp-PT5BefsMCrzvzT_6L2pKrnVWW_897Hox06vnz7JArcjUZeB68yLybORVB2oP1gkNW8ETGTQZ5smVhRK0gig2m0DddMyUXHxHkV9ZVjYANLA39Ypt5npO7jXgr6ZFAxpexOUS1EFZisq1Z2pBuUGftQ6ut5N6nDo1mjhUVT1J0l_M_aKsQJQzbyftepn1kDSY2d3RCCF4mdsl6HYlKf0s4LxVr4mWo-dZbO1gNFJuHWrjfYZnm3atam1x65uYpcVcRVf8YUZxYemwQ',
+        n: 'qTM4gKIQujB2TzBFnFseNZtgHquhtxBtcn0pBSKlkgt23hk7nJ8pHlJsjO3qHQkwteIBUM8uhUW-XUpnlP42zb57fIajgG3oCmBDKI1qAL82E2qTrTusFEv0uC3PQL7pgcfXSIAxvE_H-793pun6rQJCpoVEhFlVSB1122mRvkfRE9HL0-rGAO5ppEaZ11UwpCBxL_67vpGcV9s2vT4V-9zBSZUjQ9qttvTP0reZC2fkeJZt5wpAJbycXPhvPAy8Nx0F2Wsi5tl99nuLaFzLaI64LNAHKJxb2rtFuJm2_N4Ua7F2RECmkyOCmhGZ7QIcVjos3PMRgaQ7DT0GH11TYQ',
         // RSA 公钥的指数。n 和 e 合在一起就是公钥
         e: 'AQAB'
       }

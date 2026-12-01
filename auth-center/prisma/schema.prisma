@@ -159,6 +159,7 @@ model ApplicationToken {
   authorizationId String                       @map("authorization_id") @db.Uuid
   tokenHash       String                       @unique @map("token_hash") @db.Char(64)
   type            TokenType
+  scopes          String[]                     @default([])
   createdAt       DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
   expiresAt       DateTime                     @map("expires_at") @db.Timestamptz(3)
   authorization   UserApplicationAuthorization @relation(fields: [authorizationId], references: [id], onDelete: Cascade)

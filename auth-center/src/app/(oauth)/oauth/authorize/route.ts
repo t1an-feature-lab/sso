@@ -39,11 +39,15 @@ async function authorize(params: URLSearchParams) {
   const responseType = params.get('response_type')
   const codeChallenge = params.get('code_challenge') ?? ''
   const codeChallengeMethod = params.get('code_challenge_method')
-  const scopes = [
+  const requestedScopes = [
     ...new Set((params.get('scope') ?? '').split(' ').filter(Boolean))
   ]
-  const isOidc = scopes.includes('openid')
+  const isOidc = requestedScopes.includes('openid')
   const prompts = (params.get('prompt') ?? '').split(' ').filter(Boolean)
+  // OIDC 离线访问需要这次请求显式要求用户同意
+  const scopes = isOidc && !prompts.includes('consent')
+    ? requestedScopes.filter((scope) => scope !== 'offline_access')
+    : requestedScopes
   const nonce = isOidc ? params.get('nonce') : null
 
   if (!clientId) {
