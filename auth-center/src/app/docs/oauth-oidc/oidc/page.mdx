@@ -1,0 +1,187 @@
+# OpenID Connect (OIDC) 接入指南
+
+<DocSubtitle>使用标准 OIDC 发现文档、Nonce 防重放与 RS256 JWKS 公钥验证完成安全单点登录</DocSubtitle>
+
+## 发现文档与公钥端点
+
+Auth Center 提供标准 OIDC 发现端点，接入方或主流 OIDC SDK 可直接读取配置，无需硬编码内部路径
+
+- 发现文档：`GET /.well-known/openid-configuration`
+- 公钥集合：`GET /.well-known/jwks.json`
+
+**发现文档真实响应示例**
+
+```json
+{
+  "issuer": "http://localhost:3000",
+  "authorization_endpoint": "http://localhost:3000/oauth/authorize",
+  "token_endpoint": "http://localhost:3000/oauth/token",
+  "userinfo_endpoint": "http://localhost:3000/oauth/userinfo",
+  "jwks_uri": "http://localhost:3000/.well-known/jwks.json",
+  "revocation_endpoint": "http://localhost:3000/oauth/revoke",
+  "scopes_supported": ["openid", "profile", "account", "offline_access"],
+  "response_types_supported": ["code"],
+  "grant_types_supported": ["authorization_code", "refresh_token"],
+  "subject_types_supported": ["public"],
+  "id_token_signing_alg_values_supported": ["RS256"],
+  "code_challenge_methods_supported": ["S256"],
+  "token_endpoint_auth_methods_supported": [
+    "client_secret_post",
+    "client_secret_basic"
+  ]
+}
+```
+
+## 1. 准备防重放参数 (state, nonce, PKCE)
+
+除 OAuth 2.0 所需的 `state` 与 PKCE（`code_verifier` / `code_challenge`）外，OIDC 认证还应生成随机 `nonce` 并与当前浏览器登录会话绑定，用于防止 `id_token` 被截获重放
+
+```ts
+import { createHash, randomBytes } from "node:crypto";
+
+export function createOidcRequestParams() {
+  const state = randomBytes(32).toString("base64url");
+  const nonce = randomBytes(32).toString("base64url");
+  const codeVerifier = randomBytes(32).toString("base64url");
+  const codeChallenge = createHash("sha256")
+    .update(codeVerifier)
+    .digest("base64url");
+
+  return { state, nonce, codeVerifier, codeChallenge };
+}
+```
+
+## 2. 发起 OIDC 认证请求
+
+当 `scope` 包含 `openid` 时，Auth Center 自动以 OIDC 协议处理本次请求在授权确认页上，`openid` 为登录必选权限，不可取消勾选
+
+<Callout status="warning" title="OIDC 申请 offline_access 必须携带 prompt=consent">
+依据 OIDC 规范，当授权请求的 `scope` 同时包含 `openid` 与 `offline_access` 时，如果 `prompt` 未包含 `consent`，服务端会在进入授权前自动过滤掉 `offline_access`，换取令牌时将不会签发 `refresh_token`
+</Callout>
+
+```ts
+export function buildOidcAuthorizeUrl(params: {
+  issuer: string;
+  clientId: string;
+  redirectUri: string;
+  state: string;
+  nonce: string;
+  codeChallenge: string;
+}) {
+  const url = new URL("/oauth/authorize", params.issuer);
+  url.search = new URLSearchParams({
+    client_id: params.clientId,
+    redirect_uri: params.redirectUri,
+    response_type: "code",
+    scope: "openid profile",
+    state: params.state,
+    nonce: params.nonce,
+    code_challenge: params.codeChallenge,
+    code_challenge_method: "S256",
+  }).toString();
+
+  return url.toString();
+}
+```
+
+## 3. 交换授权码并获取 ID Token
+
+校验回调中的 `state` 后，向 `POST /oauth/token` 提交授权码与 `code_verifier`当授权码对应的权限包含 `openid` 时，响应体除 `access_token` 外还会返回 `id_token`
+
+```json
+{
+  "access_token": "ey...opaque-token",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "scope": "openid profile",
+  "id_token": "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJodHRwOi8vbG9jYWxob3N0OjMwMDAi..."
+}
+```
+
+## 4. 验证 ID Token 签名与声明
+
+接入方绝对不能仅通过 Base64 解码直接信任 `id_token` 内容，必须在服务端按以下 5 步完成完整验证
+
+1. **验证签名**：从 `/.well-known/jwks.json` 拉取 RSA 公钥，仅允许 `RS256` 算法验签（禁止 `alg: none` 或对称算法混淆）
+2. **校验发行者 (`iss`)**：`iss` 必须严格等于 Auth Center 的发行者标识（与 `/.well-known/openid-configuration` 中的 `issuer` 一致）
+3. **校验受众 (`aud`)**：`aud` 必须等于你的 `client_id`
+4. **校验有效期 (`exp` / `iat`)**：当前时间必须处于有效期内（`id_token` 默认有效期为 **300 秒 / 5 分钟**）
+5. **校验重放值 (`nonce`)**：`nonce` 必须严格等于本次浏览器登录流保存的 `nonce`
+
+推荐使用 `jose` 在 Node.js / Next.js 服务端完成验签：
+
+```ts
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
+interface AuthCenterIdTokenClaims {
+  sub: string;
+  nonce: string;
+  preferred_username?: string;
+  picture?: string;
+}
+
+export async function verifyAuthCenterIdToken(params: {
+  idToken: string;
+  issuer: string;
+  clientId: string;
+  expectedNonce: string;
+}) {
+  const jwks = createRemoteJWKSet(
+    new URL("/.well-known/jwks.json", params.issuer)
+  );
+
+  const { payload } = await jwtVerify<AuthCenterIdTokenClaims>(
+    params.idToken,
+    jwks,
+    {
+      algorithms: ["RS256"],
+      issuer: params.issuer,
+      audience: params.clientId,
+      requiredClaims: ["sub", "exp", "iat", "nonce"],
+    }
+  );
+
+  if (
+    payload.nonce !== params.expectedNonce ||
+    (Array.isArray(payload.aud) && payload.aud.length !== 1)
+  ) {
+    throw new Error("ID Token 声明校验失败");
+  }
+
+  return payload;
+}
+```
+
+## ID Token 声明参考
+
+Auth Center 签发的 `id_token` 头部固定为 `{"alg":"RS256"}`，载荷包含以下声明：
+
+| 声明 (Claim) | 类型 | 说明 |
+| --- | --- | --- |
+| `iss` | `string` | 发行者标识，等于去除末尾斜杠的 `AUTH_CENTER_ORIGIN` |
+| `sub` | `string` | 用户全局唯一 UUID |
+| `aud` | `string` | 接收本次令牌的应用 `client_id` |
+| `iat` | `number` | 签发时间（Unix 秒级时间戳） |
+| `exp` | `number` | 过期时间，固定为 `iat + 300`（5 分钟） |
+| `nonce` | `string` | 发起 `/oauth/authorize` 时传入的 `nonce`（仅传入时出现） |
+| `preferred_username` | `string` | 用户名，仅当获批 `profile` 权限时出现 |
+| `picture` | `string` | 头像地址，仅当获批 `profile` 权限且用户已上传头像时出现 |
+
+## 静默登录与账号切换 (prompt 参数)
+
+通过 `prompt` 参数可以控制授权流程是否跳过或强制展示交互页面
+
+| `prompt` 取值 | 行为说明 |
+| --- | --- |
+| 省略不传 | 已登录且已覆盖所需权限时直接签发授权码；未覆盖则进入权限确认页 |
+| `select_account` | 强制先进入账号选择页，确认当前或切换其他 Auth Center 账号后再继续 |
+| `consent` | 强制展示权限确认页，即使历史已授权相同权限也会重新确认 |
+| `select_account consent` | 依次强制展示账号选择页与权限确认页 |
+| `none` | 静默检测登录与授权状态，不可与其他 `prompt` 值组合；未登录返回 `login_required`，未授权返回 `consent_required` |
+
+## 配合 UserInfo 接口使用
+
+虽然 `id_token` 已包含 `sub` 及 `profile` 基本字段，以下场景仍建议配合 `access_token` 调用 `/oauth/userinfo`
+
+- **读取登录账号 (`login_account`)**：`account` 权限对应的 `login_account` 字段仅由 `/oauth/userinfo` 返回，不会写入 `id_token`
+- **会话期间同步最新资料**：`id_token` 仅在登录换票瞬间签发且有效期 5 分钟，登录态长期保持期间可通过 `access_token`（或刷新后）拉取最新用户名与头像地址

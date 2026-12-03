@@ -1,0 +1,62 @@
+# OAuth / OIDC 快速开始
+
+<DocSubtitle>使用标准 OAuth 2.0 与 OpenID Connect 协议接入统一身份认证与用户授权能力</DocSubtitle>
+
+<AiAssistCard
+  title="AI 接入助手"
+  summary="复制下方提示词到你的 AI 编程工具，可基于 Auth Center 的真实端点、PKCE 校验与 JWKS 验签规范自动生成接入代码"
+  prompt={`帮我将应用接入 Auth Center，请严格遵循以下服务端实现规范：
+1. 基础地址默认为 AUTH_CENTER_ORIGIN（本地开发为 http://localhost:3000），OIDC 发现文档位于 /.well-known/openid-configuration，公钥位于 /.well-known/jwks.json
+2. 授权端点为 /oauth/authorize（支持 GET/POST），仅支持授权码模式（response_type=code），且强制要求 PKCE（code_challenge_method=S256，43 位 base64url 的 code_challenge）与防 CSRF 的 state
+3. 若 scope 包含 openid 则按 OIDC 处理并要求携带 nonce；若在 OIDC 下同时申请 offline_access，prompt 必须包含 consent
+4. 令牌端点为 POST /oauth/token（application/x-www-form-urlencoded），支持 client_secret_post 或 client_secret_basic（不可混用），传入 code、redirect_uri 与 code_verifier 换取 access_token（有效期 3600 秒）、可选 refresh_token（30 天）与 id_token（RS256，有效期 300 秒）
+5. OIDC 场景需通过 /.well-known/jwks.json 验证 id_token 的 RS256 签名，并校验 iss、aud、exp、iat 与 nonce；需要读取 login_account 或最新资料时使用 Bearer access_token 调用 /oauth/userinfo`}
+/>
+
+## 选择接入协议
+
+Auth Center 在同一套 `/oauth/*` 端点上同时提供 **OAuth 2.0** 与 **OpenID Connect (OIDC)** 能力，服务端依据授权请求的 `scope` 是否包含 `openid` 自动区分协议模式
+
+| 对比维度 | OAuth 2.0 模式 | OpenID Connect (OIDC) 模式 |
+| --- | --- | --- |
+| 触发条件 | `scope` 不包含 `openid` | `scope` 包含 `openid` |
+| 核心目标 | 授权应用访问 `/oauth/userinfo` 用户资料 | 完成身份认证并签发可验签的 `id_token` |
+| 允许的 `scope` | `profile` `account` `offline_access` | `openid` `profile` `account` `offline_access` |
+| 令牌端点返回 | `access_token` 及可选 `refresh_token` | 额外返回 `RS256` 签名的 `id_token` |
+| 推荐参数 | `state` + `code_challenge` (`S256`) | `state` + `nonce` + `code_challenge` (`S256`) |
+| 典型场景 | 第三方应用读取资料或以账号身份授权访问 | 统一单点登录（SSO）与无状态身份验证 |
+
+<Callout status="info" title="优先推荐 OpenID Connect">
+如果你的目标是实现「使用 Auth Center 登录」，建议在 `scope` 中包含 `openid`（例如 `openid profile`），直接通过公钥校验 `id_token` 完成身份确认，避免仅依赖不透明令牌导致无法自校验发行者与受众
+</Callout>
+
+## 前置准备
+
+在编写接入代码前，请先在 Auth Center 完成应用注册并获取客户端凭证
+
+1. 登录 Auth Center 控制台，进入 [OAuth / OIDC 申请](/) 页面（或由管理员在管理后台创建应用）
+2. 填写应用名称、主页地址与**回调地址（Redirect URI）**
+3. 保存后在应用详情页获取 `client_id` 与 `client_secret`
+4. 在接入方服务端环境变量中配置基础地址与凭证，例如 `AUTH_CENTER_ORIGIN="http://localhost:3000"`
+
+<Callout status="warning" title="严格匹配回调地址与保护密钥">
+发起授权与换取令牌时传入的 `redirect_uri` 必须与控制台登记的地址完全一致（含协议、域名、端口与路径）`client_secret` 仅允许保存在接入方后端服务器，禁止下发至浏览器前端或移动端安装包
+</Callout>
+
+## 核心端点一览
+
+下方列出 Auth Center 提供的核心协议端点（基于 `AUTH_CENTER_ORIGIN`，以下示例均以 `http://localhost:3000` 为基础路径）
+
+| 端点 | 方法 | 说明 |
+| --- | --- | --- |
+| `/.well-known/openid-configuration` | `GET` | OIDC 发现文档，声明支持的能力与端点地址 |
+| `/.well-known/jwks.json` | `GET` | `RS256` 公钥集合，用于验证 `id_token` 签名 |
+| `/oauth/authorize` | `GET` / `POST` | 授权入口，完成登录态、账号选择与权限确认并签发 `code` |
+| `/oauth/token` | `POST` | 使用授权码换取令牌，或使用 `refresh_token` 刷新令牌 |
+| `/oauth/userinfo` | `GET` / `POST` | 使用 Bearer `access_token` 读取已授权的用户资料 |
+
+## 下一步
+
+- 阅读 [OAuth 2.0 接入指南](/docs/oauth-oidc/oauth)，了解完整的 PKCE 授权码换票与令牌刷新流程
+- 阅读 [OpenID Connect 接入指南](/docs/oauth-oidc/oidc)，学习 `nonce` 防重放与 `jose` 公钥验签实现
+- 查阅 [接口、权限与错误码参考](/docs/oauth-oidc/reference)，核对所有参数校验规则、生命周期与错误码

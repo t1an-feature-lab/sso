@@ -112,6 +112,7 @@ export function ConsoleShell({ user, admin = false, children }: { user: PublicUs
       placement="above"
       alignment="start"
       menuWidth={236}
+      menuMaxHeight={480}
       renderTrigger={(triggerProps) => (
         <button type="button" className="account-trigger" {...triggerProps}>
           <HStack as="span" gap={3} vAlign="center" width="100%">
@@ -144,6 +145,7 @@ export function ConsoleShell({ user, admin = false, children }: { user: PublicUs
       </DropdownMenuSubMenu>
       <DropdownMenuDivider />
       {user.role === "admin" && <DropdownMenuItem label={admin ? "前往前台" : "前往管理后台"} href={admin ? "/" : "/admin"} target="_blank" endContent={<Icon icon="externalLink" size="sm" color="secondary" />} />}
+      <DropdownMenuItem label="接入文档" href="/docs" target="_blank" endContent={<Icon icon="externalLink" size="sm" color="secondary" />} />
       <DropdownMenuItem label={isLoggingOut ? "正在退出…" : "退出登录"} variant="destructive" isDisabled={accountBusy} onClick={logout} />
     </DropdownMenu>
   );

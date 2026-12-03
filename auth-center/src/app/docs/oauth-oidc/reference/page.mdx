@@ -1,0 +1,87 @@
+# 接口、权限与错误码参考
+
+<DocSubtitle>集中查阅 Auth Center OAuth 2.0 / OIDC 端点规格、Scope 映射、生命周期与错误码</DocSubtitle>
+
+## 端点总览
+
+| 端点路径 | HTTP 方法 | 鉴权方式 | 用途说明 |
+| --- | --- | --- | --- |
+| `/.well-known/openid-configuration` | `GET` | 公开 | 返回 OIDC 发现元数据 |
+| `/.well-known/jwks.json` | `GET` | 公开 | 返回 `RS256` 公钥列表（JWK Set） |
+| `/oauth/authorize` | `GET` / `POST` | 浏览器会话 Cookie | 发起或恢复授权请求并签发 `code` |
+| `/oauth/token` | `POST` | `client_secret_post` 或 `client_secret_basic` | 授权码换票或刷新 `access_token` |
+| `/oauth/userinfo` | `GET` / `POST` | `Authorization: Bearer` | 获取与令牌 `scopes` 匹配的用户资料 |
+
+<Callout status="info" title="关于撤销端点 (/oauth/revoke)">
+发现文档中的 `revocation_endpoint`（`/oauth/revoke`）当前为预留地址，尚未开放接口逻辑用户如需撤销某个应用的全部授权及令牌，可随时前往个人控制台的「已授权应用」页面执行撤销
+</Callout>
+
+## 权限范围 (Scopes)
+
+Auth Center 对所有权限采用最小化与用户可裁剪原则在授权确认页上，除 `openid` 外其余权限均以复选框形式供用户勾选
+
+| Scope | 支持协议 | 同意页行为 | ID Token 声明 | UserInfo 字段 | 其他效果 |
+| --- | --- | --- | --- | --- | --- |
+| `openid` | 仅 OIDC | 必选，不可取消 | `iss` `sub` `aud` `iat` `exp` `nonce` | `sub` | 开启 OIDC 模式并签发 `id_token` |
+| `profile` | OAuth / OIDC | 可选复选框 | `preferred_username` 与可选 `picture` | `preferred_username` 与可选 `picture` | 允许读取用户名与头像地址 |
+| `account` | OAuth / OIDC | 可选复选框 | 无 | `login_account` | 允许读取用户登录账号 |
+| `offline_access` | OAuth / OIDC | 可选复选框 | 无 | 无 | 换票时额外签发 30 天 `refresh_token` |
+
+> 在 OIDC 模式（含 `openid`）下申请 `offline_access` 时，必须在 `/oauth/authorize` 中携带 `prompt=consent`，否则服务端会自动忽略 `offline_access`
+
+## 令牌与凭证生命周期
+
+| 凭证类型 | 有效期 | 格式与存储方式 | 备注 |
+| --- | --- | --- | --- |
+| 待处理授权请求 (`request_id`) | 300 秒（5 分钟） | UUID + HttpOnly `sso_oauth_*` Cookie | 绑定发起浏览器，完成或失败即销毁 |
+| 授权码 (`code`) | 600 秒（10 分钟） | 32 字节随机串 (`base64url`) | 单次消费，绑定 `redirect_uri` 与 `code_challenge` |
+| `access_token` | 3600 秒（1 小时） | 32 字节随机不透明令牌 (`base64url`) | 以 SHA-256 哈希存库，Bearer 方式传递 |
+| `id_token` | 300 秒（5 分钟） | `RS256` 签名 JWT | 仅在 `authorization_code` 换票且含 `openid` 时签发 |
+| `refresh_token` | 30 天 | 32 字节随机不透明令牌 (`base64url`) | 刷新仅返回新 `access_token`，不轮换刷新令牌 |
+
+## prompt 参数说明
+
+| 值 | 是否可组合 | 说明 |
+| --- | --- | --- |
+| `select_account` | 可与 `consent` 组合 | 强制先进入账号选择页面 |
+| `consent` | 可与 `select_account` 组合 | 强制进入权限确认页面；OIDC 申请 `offline_access` 时必需 |
+| `none` | 不可与其他值组合 | 静默校验登录态与既有授权，不满足时直接重定向返回错误 |
+
+## 错误码参考
+
+### 授权端点错误 (`/oauth/authorize`)
+
+授权端点按规范区分**直接 HTTP 400 错误**与**回调重定向错误**：当无法确认可信的 `client_id` 或 `redirect_uri` 时，直接返回 `400 JSON`；当回调地址合法但请求参数或授权状态异常时，通过 `302` 跳转到 `redirect_uri?error=...&state=...`
+
+| 返回方式 | `error` 值 | 常见触发原因 |
+| --- | --- | --- |
+| `400 JSON` | `invalid_request` | 缺少 `client_id`、应用不存在、`redirect_uri` 未登记、参数重复或 `request_id` / Cookie 失效 |
+| `302` 回调 | `unauthorized_client` | 目标应用已被停用（`status !== "active"`） |
+| `302` 回调 | `unsupported_response_type` | `response_type` 不等于 `code` |
+| `302` 回调 | `invalid_request` | 缺少 `response_type`、缺少或非法 `code_challenge` / `code_challenge_method`、或非法 `prompt` 组合 |
+| `302` 回调 | `invalid_scope` | `scope` 为空，或包含不在允许白名单内的权限名称 |
+| `302` 回调 | `access_denied` | 用户在授权确认页点击了「拒绝」 |
+| `302` 回调 | `login_required` | 使用 `prompt=none` 但用户尚未登录或会话已变更 |
+| `302` 回调 | `consent_required` | 使用 `prompt=none` 且用户已登录，但尚未授予请求的全部权限 |
+
+### 令牌端点错误 (`/oauth/token`)
+
+令牌端点统一返回 JSON 格式的 `{"error": "..."}` 响应
+
+| HTTP 状态码 | `error` 值 | 触发原因与处理建议 |
+| --- | --- | --- |
+| `401` | `invalid_client` | 缺少客户端凭证、`Authorization` 非 `Basic` 格式、`client_id` 或 `client_secret` 校验失败（响应头带 `WWW-Authenticate`） |
+| `400` | `invalid_request` | 缺少 `grant_type`、表单字段重复、混用 Basic Auth 与表单 `client_secret`，或缺少 `code` / `redirect_uri` / `code_verifier` / `refresh_token` |
+| `400` | `unsupported_grant_type` | `grant_type` 不是 `authorization_code` 或 `refresh_token` |
+| `400` | `unauthorized_client` | 应用已被管理员停用 |
+| `400` | `invalid_scope` | `refresh_token` 请求的 `scope` 超出原刷新令牌获批范围或为空 |
+| `400` | `invalid_grant` | `code` 不存在、已使用、已过期、`redirect_uri` / `code_verifier` 不匹配，或 `refresh_token` 已过期 / 授权已被撤销 |
+| `500` | `server_error` | 服务端内部异常（例如签名私钥未配置） |
+
+### UserInfo 端点错误 (`/oauth/userinfo`)
+
+| HTTP 状态码 | 响应内容 | 触发原因 |
+| --- | --- | --- |
+| `401` | 空响应体，响应头 `WWW-Authenticate: Bearer` | 请求未携带 `Authorization: Bearer <token>` |
+| `401` | `{"error": "invalid_token"}` | 令牌不存在、已过期、非 `access` 类型、关联应用已停用或授权已被撤销 |
+| `403` | `{"error": "insufficient_scope"}` | 令牌既不包含 `openid`，也不包含 `profile` 或 `account` |

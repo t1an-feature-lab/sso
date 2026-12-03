@@ -7,6 +7,7 @@ import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import zhCN from "@astryxdesign/core/locales/zh-CN.json";
 import { Theme, type ThemeMode } from "@astryxdesign/core/theme";
 import { themes, defaultThemeSlug } from "@/astryx-themes";
+import { FloatingPageScrollbar } from "@/components/floating-page-scrollbar";
 import Link from "next/link";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
@@ -38,6 +39,7 @@ export function Providers({ children, initialMode = "system" }: { children: Reac
           <LinkProvider component={Link}>
             <LayerProvider toast={{ position: "topEnd", maxVisible: 3 }}>
               {children}
+              <FloatingPageScrollbar />
             </LayerProvider>
           </LinkProvider>
         </InternationalizationProvider>

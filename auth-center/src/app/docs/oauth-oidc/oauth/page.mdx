@@ -1,0 +1,241 @@
+# OAuth 2.0 接入指南
+
+<DocSubtitle>通过 Authorization Code + PKCE (S256) 流程获取 Access Token 并访问用户资料</DocSubtitle>
+
+## 授权码流程概览
+
+Auth Center 仅开放带 **PKCE (`S256`)** 的授权码模式（`response_type=code`），适用于拥有后端服务的 Web 应用整个接入流程分为 6 个步骤
+
+1. 接入方后端生成随机 `state`、`code_verifier` 及对应 `code_challenge`，并保存在服务端会话或 HttpOnly Cookie 中
+2. 引导用户浏览器跳转至 `GET /oauth/authorize`
+3. Auth Center 校验参数后引导用户登录、可选切换账号并确认授权范围
+4. 用户同意后，浏览器重定向回 `redirect_uri` 并附带一次性 `code` 与原样 `state`
+5. 接入方后端校验 `state`，携带 `client_id`、`client_secret`、`code` 与 `code_verifier` 请求 `POST /oauth/token`
+6. 使用返回的 `access_token` 调用 `/oauth/userinfo`，或在 `access_token` 过期后使用 `refresh_token` 刷新
+
+## 1. 生成 PKCE 与 State 参数
+
+每次发起授权请求时，接入方后端都应生成高熵随机值
+
+- `state`：防止跨站请求伪造（CSRF），建议 32 字节随机数做 `base64url` 编码
+- `code_verifier`：PKCE 原文，服务端临时保存，换取令牌时提交验证
+- `code_challenge`：对 `code_verifier` 计算 SHA-256 摘要并做 `base64url` 编码，Auth Center 要求其长度严格为 **43 个 `base64url` 字符**
+
+```ts
+import { createHash, randomBytes } from "node:crypto";
+
+export function createPkceAndState() {
+  const state = randomBytes(32).toString("base64url");
+  const codeVerifier = randomBytes(32).toString("base64url");
+  const codeChallenge = createHash("sha256")
+    .update(codeVerifier)
+    .digest("base64url");
+
+  return { state, codeVerifier, codeChallenge };
+}
+```
+
+## 2. 引导用户前往授权页
+
+将用户重定向到 `/oauth/authorize`（支持 `GET` 查询参数，也支持 `POST` 表单编码提交）
+
+| 参数名 | 必填 | 说明 |
+| --- | --- | --- |
+| `client_id` | 是 | 应用详情页中的客户端 ID |
+| `redirect_uri` | 是 | 与应用配置完全一致的回调地址 |
+| `response_type` | 是 | 固定填 `code` |
+| `scope` | 是 | 空格分隔的权限列表，OAuth 2.0 允许 `profile` `account` `offline_access` |
+| `code_challenge` | 是 | 43 位 `base64url` 字符的 PKCE 摘要 |
+| `code_challenge_method` | 是 | 固定填 `S256` |
+| `state` | 推荐 | 防 CSRF 状态值，回调时原样返回 |
+| `prompt` | 否 | 控制交互行为，可选 `select_account` `consent` 或单独 `none` |
+
+<Callout status="info" title="参数重复与请求有效期限制">
+`/oauth/authorize` 不允许出现同名重复查询参数，否则直接返回 HTTP `400 invalid_request`每笔待处理的授权请求（`request_id`）有效期为 **300 秒（5 分钟）**，超时需重新发起
+</Callout>
+
+```ts
+export function buildOAuthAuthorizeUrl(params: {
+  issuer: string;
+  clientId: string;
+  redirectUri: string;
+  state: string;
+  codeChallenge: string;
+}) {
+  const url = new URL("/oauth/authorize", params.issuer);
+  url.search = new URLSearchParams({
+    client_id: params.clientId,
+    redirect_uri: params.redirectUri,
+    response_type: "code",
+    scope: "profile offline_access",
+    state: params.state,
+    code_challenge: params.codeChallenge,
+    code_challenge_method: "S256",
+  }).toString();
+
+  return url.toString();
+}
+```
+
+## 3. 处理授权回调
+
+用户完成授权或拒绝后，Auth Center 会以 `302` 重定向到 `redirect_uri`
+
+**授权成功回调示例**
+
+```text
+https://app.example.com/api/auth/callback?code=4d7b9...&state=x9Km2...
+```
+
+**用户拒绝或参数校验失败回调示例**
+
+```text
+https://app.example.com/api/auth/callback?error=access_denied&state=x9Km2...
+```
+
+在回调路由中请按顺序执行以下检查：
+
+1. 检查是否存在 `error` 查询参数，存在时中止登录并提示或引导重试
+2. 校验回调中的 `state` 与服务端保存的 `state` 是否完全一致，不一致直接拒绝
+3. 取出 `code`（有效期 **10 分钟**，仅可使用一次），并销毁本地一次性 `state` 与 `code_verifier`
+
+## 4. 使用授权码换取令牌
+
+在后端向 `POST /oauth/token` 发送 `application/x-www-form-urlencoded` 请求换取访问令牌
+
+Auth Center 支持两种客户端鉴权方式（对应发现文档中的 `token_endpoint_auth_methods_supported`）：
+
+- `client_secret_post`：在表单请求体中提交 `client_id` 与 `client_secret`
+- `client_secret_basic`：在 `Authorization` 请求头中提交 `Basic <base64(client_id:client_secret)>`
+
+<Callout status="warning" title="不要混用两种客户端鉴权方式">
+如果请求同时携带了 `Authorization: Basic ...` 请求头以及表单字段 `client_secret`，服务端将返回 `400 invalid_request`
+</Callout>
+
+| 表单字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `grant_type` | 是 | 固定填 `authorization_code` |
+| `code` | 是 | 授权回调获取的一次性授权码 |
+| `redirect_uri` | 是 | 必须与发起 `/oauth/authorize` 时完全一致 |
+| `code_verifier` | 是 | 与 `code_challenge` 对应的 PKCE 原文 |
+| `client_id` | 条件必填 | 使用 `client_secret_post` 时必填 |
+| `client_secret` | 条件必填 | 使用 `client_secret_post` 时必填 |
+
+```bash
+curl -X POST http://localhost:3000/oauth/token \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=authorization_code" \
+  -d "client_id=YOUR_CLIENT_ID" \
+  -d "client_secret=YOUR_CLIENT_SECRET" \
+  -d "code=AUTHORIZATION_CODE" \
+  -d "redirect_uri=https://app.example.com/api/auth/callback" \
+  -d "code_verifier=PKCE_CODE_VERIFIER"
+```
+
+TypeScript 服务端调用示例：
+
+```ts
+const tokenResponse = await fetch(`${issuer}/oauth/token`, {
+  method: "POST",
+  headers: { "Content-Type": "application/x-www-form-urlencoded" },
+  body: new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri,
+    code_verifier: codeVerifier,
+  }),
+  cache: "no-store",
+  redirect: "error",
+});
+
+const tokens = await tokenResponse.json();
+```
+
+**成功响应示例 (`200 OK`)**
+
+```json
+{
+  "access_token": "ey...opaque-token",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "scope": "profile offline_access",
+  "refresh_token": "rt...opaque-refresh-token"
+}
+```
+
+> 用户在授权确认页可以取消勾选部分可选权限，因此请以令牌响应中实际返回的 `scope` 字段为准，而不是假设请求的所有权限都已获批当 `offline_access` 未获批时，响应中不会包含 `refresh_token`
+
+## 5. 调用 UserInfo 获取用户资料
+
+持有有效的 `access_token` 后，可通过 `GET /oauth/userinfo`（或 `POST /oauth/userinfo`）读取用户资料
+
+```bash
+curl http://localhost:3000/oauth/userinfo \
+  -H "Authorization: Bearer ACCESS_TOKEN"
+```
+
+```ts
+const userResponse = await fetch(`${issuer}/oauth/userinfo`, {
+  headers: { Authorization: `Bearer ${tokens.access_token}` },
+  cache: "no-store",
+  redirect: "error",
+});
+
+const profile = await userResponse.json();
+```
+
+**成功响应示例 (`200 OK`)**
+
+```json
+{
+  "sub": "8d73d6c4-93f6-4f88-8b27-0d8e98c0c11a",
+  "preferred_username": "alice",
+  "picture": "http://localhost:3000/api/users/8d73d6c4-93f6-4f88-8b27-0d8e98c0c11a/avatar",
+  "login_account": "13800138000"
+}
+```
+
+字段返回规则如下：
+
+- `sub`：用户全局唯一 UUID，所有应用间保持一致，始终返回
+- `preferred_username`：仅当令牌包含 `profile` 权限时返回
+- `picture`：仅当令牌包含 `profile` 权限且用户已上传头像时返回
+- `login_account`：仅当令牌包含 `account` 权限时返回
+
+## 6. 刷新访问令牌
+
+`access_token` 默认有效期为 **3600 秒（1 小时）**若用户在授权时批准了 `offline_access`，接入方会获得有效期 **30 天**的 `refresh_token`当接口返回 `401 invalid_token` 时，可在服务端调用刷新请求
+
+| 表单字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `grant_type` | 是 | 固定填 `refresh_token` |
+| `refresh_token` | 是 | 之前签发的刷新令牌 |
+| `scope` | 否 | 空格分隔的权限子集，不可超出原刷新令牌授权范围 |
+| `client_id` / `client_secret` | 是 | 支持 `client_secret_post` 或 `client_secret_basic` |
+
+```ts
+const refreshResponse = await fetch(`${issuer}/oauth/token`, {
+  method: "POST",
+  headers: { "Content-Type": "application/x-www-form-urlencoded" },
+  body: new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    grant_type: "refresh_token",
+    refresh_token: savedRefreshToken,
+  }),
+  cache: "no-store",
+  redirect: "error",
+});
+```
+
+<Callout status="info" title="刷新行为说明">
+刷新成功会签发新的 `access_token`（有效期 3600 秒），响应不会重新签发 `refresh_token`，接入方应继续保留原有 `refresh_token`若用户在控制台缩减或撤销了权限，或者刷新令牌已过期，刷新接口会返回 `400 invalid_grant`，此时请清除本地令牌并引导用户重新授权
+</Callout>
+
+## 安全最佳实践
+
+- **全流程使用 `redirect: "error"` 与 `cache: "no-store"`**：在服务端请求 `/oauth/token` 和 `/oauth/userinfo` 时禁用缓存与自动重定向，避免令牌泄露或读取过期响应
+- **按 `sub` 绑定本地用户**：不要使用可修改的用户名（`preferred_username`）作为本地账号主键，务必使用不可变的 `sub`
+- **合理设置 `prompt`**：OAuth 授权确认页首次批准后，再次请求相同权限且未携带 `prompt=consent` 时会直接静默签发 `code`；如需每次显式确认，可传 `prompt=consent` 或 `prompt=select_account consent`

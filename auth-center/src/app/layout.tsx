@@ -17,7 +17,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   return (
     <html lang="zh-CN" data-theme={mode === "system" ? undefined : mode} style={{ height: "100%", overflow: "hidden" }}>
       <head><meta name="color-scheme" content={mode === "system" ? "light dark" : mode} /></head>
-      <body style={{ height: "100%", margin: 0, overflowY: "auto", scrollbarGutter: "stable" }}>
+      <body style={{ height: "100%", margin: 0, overflowY: "auto" }}>
         <Providers initialMode={mode}>{children}</Providers>
       </body>
     </html>
