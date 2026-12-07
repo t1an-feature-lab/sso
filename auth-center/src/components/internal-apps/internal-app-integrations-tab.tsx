@@ -1,33 +1,39 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, useSyncExternalStore, type FormEvent } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { CodeBlock } from "@astryxdesign/core/CodeBlock";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
-import { FieldLabel } from "@astryxdesign/core/Field";
-import { FieldStatus } from "@astryxdesign/core/FieldStatus";
 import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Selector } from "@astryxdesign/core/Selector";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import {
-  buildCiCdSnippet,
-  type CiCdCredential,
+  buildDefaultOidcSubject,
+  buildIntegrationSnippet,
+  type GitHubSyncCredential,
   type InternalApp,
+  type InternalAppClientSecret,
 } from "@/common/internal-apps-mock";
 import { useAppToast } from "@/components/app-toast";
-import { KeyIcon, PlusIcon } from "@/components/internal-apps/icons";
+import { KeyIcon, PlusIcon, GitBranchIcon } from "@/components/internal-apps/icons";
+import {
+  SecondaryVerticalNav,
+  type SecondaryNavItem,
+} from "@/components/internal-apps/secondary-vertical-nav";
 import { useInternalAppsStore } from "@/components/internal-apps/use-internal-apps-store";
+
+export type IntegrationSection = "runtime" | "github";
 
 const dateFormatter = new Intl.DateTimeFormat("zh-CN", {
   dateStyle: "medium",
@@ -35,166 +41,117 @@ const dateFormatter = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
 });
 
-const CREDENTIAL_SCOPES = [
-  { value: "config:write", label: "配置写入（config:write）" },
-  { value: "scopes:sync", label: "Scopes 同步（scopes:sync）" },
-  { value: "release:publish", label: "配置发布（release:publish）" },
-] as const;
+const subscribeNoop = () => () => {};
+const getClientOrigin = () => window.location.origin;
+const getServerOrigin = () => "https://auth.corp.internal.local";
 
-function CreateCredentialDialog({
+function CreateGitHubCredentialDialog({
   app,
   isOpen,
   onOpenChange,
+  onCreated,
 }: {
   app: InternalApp;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
+  onCreated: (created: GitHubSyncCredential) => void;
 }) {
   const toast = useAppToast();
-  const { createCredential } = useInternalAppsStore();
+  const { createSyncCredential } = useInternalAppsStore();
   const formId = useId();
-  const scopesLabelId = useId();
 
   const [name, setName] = useState("");
-  const [type, setType] = useState<CiCdCredential["type"]>("oidc_federation");
-  const [provider, setProvider] = useState<CiCdCredential["provider"]>("GitHub Actions");
-  const [subjectPattern, setSubjectPattern] = useState(
-    `repo:internal/${app.id}:ref:refs/heads/main`,
-  );
-  const [scopes, setScopes] = useState<string[]>(["config:write", "scopes:sync"]);
+  const [type, setType] = useState<GitHubSyncCredential["type"]>("oidc_federation");
+  const [subjectPattern, setSubjectPattern] = useState(() => buildDefaultOidcSubject(app));
   const [errors, setErrors] = useState<Record<string, string>>({});
-
-  function toggleScope(scopeKey: string, checked: boolean) {
-    setScopes((prev) =>
-      checked
-        ? prev.includes(scopeKey)
-          ? prev
-          : [...prev, scopeKey]
-        : prev.filter((item) => item !== scopeKey),
-    );
-    if (errors.scopes) setErrors((prev) => ({ ...prev, scopes: "" }));
-  }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextErrors: Record<string, string> = {};
     if (!name.trim()) nextErrors.name = "请输入凭证名称";
     if (type === "oidc_federation" && !subjectPattern.trim()) {
-      nextErrors.subjectPattern = "请输入 OIDC Subject 匹配规则";
+      nextErrors.subjectPattern = "请输入 GitHub OIDC Subject 匹配规则";
     }
-    if (scopes.length === 0) nextErrors.scopes = "至少选择一个流水线权限";
 
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       return;
     }
 
-    createCredential(app.id, {
+    const created = createSyncCredential(app.id, {
       name,
       type,
-      provider,
       subjectPattern,
-      scopes,
     });
-    toast({ body: `CI/CD 凭证「${name.trim()}」已创建`, uniqueID: "internal-app-cred-create" });
+    onCreated(created);
+    toast({ body: `同步凭证「${created.name}」已创建`, uniqueID: "internal-app-sync-cred-create" });
     onOpenChange(false);
   }
 
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={540}>
       <Layout
-        header={<DialogHeader title="新建 CI/CD 身份凭证" onOpenChange={onOpenChange} />}
+        header={<DialogHeader title="新建 GitHub Actions 同步凭证" onOpenChange={onOpenChange} />}
         content={
           <LayoutContent>
             <form id={formId} onSubmit={handleSubmit} noValidate>
-              <FormLayout defaultOptionality="required">
-                <TextInput
-                  label="凭证名称"
-                  value={name}
-                  onChange={(value) => {
-                    setName(value);
-                    if (errors.name) setErrors((prev) => ({ ...prev, name: "" }));
-                  }}
-                  placeholder="例如：GitHub Actions Release"
-                  status={errors.name ? { type: "error", message: errors.name } : undefined}
-                  hasAutoFocus
-                  isRequired
-                  width="100%"
-                />
-                <div className="internal-app-two-col">
-                  <Selector
-                    label="凭证类型"
-                    value={type}
-                    onChange={(value) => {
-                      const nextType = value as CiCdCredential["type"];
-                      setType(nextType);
-                      if (nextType === "deploy_token") setProvider("Internal Runner");
-                      else if (provider === "Internal Runner") setProvider("GitHub Actions");
-                    }}
-                    options={[
-                      { value: "oidc_federation", label: "OIDC 联邦身份（免静态密钥）" },
-                      { value: "deploy_token", label: "部署密钥（Deploy Token）" },
-                    ]}
-                    width="100%"
-                  />
-                  <Selector
-                    label="集成平台"
-                    value={provider}
-                    onChange={(value) => setProvider(value as CiCdCredential["provider"])}
-                    options={[
-                      { value: "GitHub Actions", label: "GitHub Actions" },
-                      { value: "GitLab CI", label: "GitLab CI" },
-                      { value: "Internal Runner", label: "Internal Runner" },
-                    ]}
-                    width="100%"
-                  />
-                </div>
-                {type === "oidc_federation" && (
+              <VStack gap={4}>
+                <FormLayout defaultOptionality="required">
                   <TextInput
-                    label="OIDC Subject 匹配规则"
-                    value={subjectPattern}
+                    label="凭证名称"
+                    value={name}
                     onChange={(value) => {
-                      setSubjectPattern(value);
-                      if (errors.subjectPattern) setErrors((prev) => ({ ...prev, subjectPattern: "" }));
+                      setName(value);
+                      if (errors.name) setErrors((prev) => ({ ...prev, name: "" }));
                     }}
-                    description="用于校验外部 CI Runner 换取短期令牌时的工作流来源"
-                    status={
-                      errors.subjectPattern
-                        ? { type: "error", message: errors.subjectPattern }
-                        : undefined
-                    }
-                    hasSpellCheck={false}
-                    autoCapitalize="none"
-                    hasAutoCorrect={false}
+                    placeholder="例如：GitHub Actions Scopes Sync"
+                    status={errors.name ? { type: "error", message: errors.name } : undefined}
+                    hasAutoFocus
                     isRequired
                     width="100%"
                   />
-                )}
-
-                <VStack gap={2} role="group" aria-labelledby={scopesLabelId}>
-                  <FieldLabel
-                    label="流水线权限范围"
-                    inputID={`${scopesLabelId}-${CREDENTIAL_SCOPES[0].value}`}
-                    labelID={scopesLabelId}
-                    isGroupLabel
-                    isRequired
+                  <Selector
+                    label="认证方式"
+                    value={type}
+                    onChange={(value) => setType(value as GitHubSyncCredential["type"])}
+                    options={[
+                      { value: "oidc_federation", label: "GitHub Actions OIDC（推荐，免静态密钥）" },
+                      { value: "deploy_token", label: "Deploy Token（GitHub Secrets）" },
+                    ]}
+                    width="100%"
                   />
-                  <VStack gap={2}>
-                    {CREDENTIAL_SCOPES.map((item) => (
-                      <CheckboxInput
-                        key={item.value}
-                        id={`${scopesLabelId}-${item.value}`}
-                        label={item.label}
-                        value={scopes.includes(item.value)}
-                        onChange={(checked) => toggleScope(item.value, checked)}
-                      />
-                    ))}
-                  </VStack>
-                  {errors.scopes && (
-                    <FieldStatus type="error" variant="detached" message={errors.scopes} />
+                  {type === "oidc_federation" && (
+                    <TextInput
+                      label="OIDC Subject 匹配规则"
+                      value={subjectPattern}
+                      onChange={(value) => {
+                        setSubjectPattern(value);
+                        if (errors.subjectPattern) {
+                          setErrors((prev) => ({ ...prev, subjectPattern: "" }));
+                        }
+                      }}
+                      description="用于校验 GitHub Actions Workflow 换取同步令牌时的仓库与分支来源"
+                      status={
+                        errors.subjectPattern
+                          ? { type: "error", message: errors.subjectPattern }
+                          : undefined
+                      }
+                      hasSpellCheck={false}
+                      autoCapitalize="none"
+                      hasAutoCorrect={false}
+                      isRequired
+                      width="100%"
+                    />
                   )}
-                </VStack>
-              </FormLayout>
+                </FormLayout>
+
+                <Banner
+                  status="info"
+                  title="最小权限约束"
+                  description={`固定权限 scopes:sync，仅允许同步 ${app.namespacePrefix}:* 前缀下的 Scope 声明`}
+                  collapsible={false}
+                />
+              </VStack>
             </form>
           </LayoutContent>
         }
@@ -202,7 +159,7 @@ function CreateCredentialDialog({
           <LayoutFooter hasDivider>
             <HStack gap={2} hAlign="end">
               <Button label="取消" onClick={() => onOpenChange(false)} />
-              <Button label="生成凭证" type="submit" form={formId} variant="primary" />
+              <Button label="创建凭证" type="submit" form={formId} variant="primary" />
             </HStack>
           </LayoutFooter>
         }
@@ -211,103 +168,151 @@ function CreateCredentialDialog({
   );
 }
 
-export function InternalAppIntegrationsTab({ app }: { app: InternalApp }) {
+export function InternalAppIntegrationsTab({
+  app,
+  section,
+  onSectionChange,
+}: {
+  app: InternalApp;
+  section: IntegrationSection;
+  onSectionChange: (nextSection: IntegrationSection) => void;
+}) {
   const toast = useAppToast();
-  const { rotateCredential, revokeCredential } = useInternalAppsStore();
+  const panelPrefix = useId();
+  const { createClientSecret, deleteClientSecret, revokeSyncCredential } = useInternalAppsStore();
+  const authOrigin = useSyncExternalStore(subscribeNoop, getClientOrigin, getServerOrigin);
 
-  const [revealedCredentials, setRevealedCredentials] = useState<Record<string, boolean>>({});
+  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
+  const [deletingSecret, setDeletingSecret] = useState<InternalAppClientSecret | null>(null);
+
+  const [revealedSyncCreds, setRevealedSyncCreds] = useState<Record<string, boolean>>({});
   const [createCredOpen, setCreateCredOpen] = useState(false);
-  const [revokingCredential, setRevokingCredential] = useState<CiCdCredential | null>(null);
-  const [snippetTemplate, setSnippetTemplate] = useState<"github" | "gitlab" | "manifest">("github");
+  const [revokingCredential, setRevokingCredential] = useState<GitHubSyncCredential | null>(null);
 
-  const snippetCode = buildCiCdSnippet(app, snippetTemplate);
+  const [runtimeTemplate, setRuntimeTemplate] = useState<"traefik" | "m2m">("traefik");
+  const [githubTemplate, setGithubTemplate] = useState<"scopes" | "github">("scopes");
+
+  const activeTemplate = section === "runtime" ? runtimeTemplate : githubTemplate;
+  const snippetCode = buildIntegrationSnippet(app, activeTemplate, authOrigin);
+  const snippetLanguage =
+    activeTemplate === "scopes"
+      ? "json"
+      : activeTemplate === "m2m"
+        ? "javascript"
+        : "yaml";
 
   async function copyText(value: string, label: string) {
     try {
       await navigator.clipboard.writeText(value);
-      toast({ body: `${label} 已复制`, uniqueID: "internal-app-integrations-copy" });
+      toast({ body: `${label}已复制`, uniqueID: "internal-app-integrations-copy" });
     } catch {
       toast({ body: "复制失败，请手动复制", type: "error", uniqueID: "internal-app-integrations-copy" });
     }
   }
 
-  function handleConfirmRevoke() {
+  function handleGenerateClientSecret() {
+    const created = createClientSecret(app.id);
+    setRevealedSecrets((prev) => ({ ...prev, [created.id]: true }));
+    toast({ body: "新 Client Secret 已生成", uniqueID: "internal-app-secret-create" });
+  }
+
+  function handleConfirmDeleteSecret() {
+    if (!deletingSecret) return;
+    deleteClientSecret(app.id, deletingSecret.id);
+    toast({
+      body: `已删除尾号 ${deletingSecret.lastFour} 的密钥`,
+      uniqueID: "internal-app-secret-delete",
+    });
+    setDeletingSecret(null);
+  }
+
+  function handleConfirmRevokeSync() {
     if (!revokingCredential) return;
-    revokeCredential(app.id, revokingCredential.id);
+    revokeSyncCredential(app.id, revokingCredential.id);
     toast({
       body: `凭证「${revokingCredential.name}」已吊销`,
-      uniqueID: "internal-app-cred-revoke",
+      uniqueID: "internal-app-sync-cred-revoke",
     });
     setRevokingCredential(null);
   }
 
+  const navItems: readonly SecondaryNavItem[] = [
+    { value: "runtime", label: "应用调用凭证", icon: KeyIcon },
+    { value: "github", label: "GitHub Actions 同步", icon: GitBranchIcon },
+  ];
+
   return (
-    <div className="internal-app-split-even">
-      {/* Left column: CI/CD Credentials */}
-      <VStack gap={4} style={{ minInlineSize: 0 }}>
-        <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
-          <VStack gap={0.5}>
-            <Heading level={3} accessibilityLevel={2}>
-              CI/CD 身份凭证
-            </Heading>
-            <Text type="supporting" color="secondary">
-              用于自动化流水线换取短期令牌并同步配置与 Scopes
-            </Text>
-          </VStack>
-          <Button
-            label="新建凭证"
-            icon={<Icon icon={PlusIcon} size="sm" />}
-            variant="primary"
-            onClick={() => setCreateCredOpen(true)}
-          />
-        </HStack>
+    <SecondaryVerticalNav
+      ariaLabel="凭证与接入子导航"
+      items={navItems}
+      value={section}
+      onChange={(next) => onSectionChange(next as IntegrationSection)}
+      panelIdPrefix={panelPrefix}
+    >
+      {section === "runtime" ? (
+        <VStack gap={6} style={{ minInlineSize: 0 }}>
+          <VStack gap={4} style={{ minInlineSize: 0 }}>
+            <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+              <VStack gap={0.5}>
+                <Heading level={3} accessibilityLevel={2}>
+                  应用调用凭证（Client Secrets）
+                </Heading>
+                <Text type="supporting" color="secondary">
+                  配置在运行中的 Docker 容器环境变量里，用于后台调用其他子应用接口
+                </Text>
+              </VStack>
+              <Button
+                label="生成新密钥"
+                icon={<Icon icon={PlusIcon} size="sm" />}
+                variant="primary"
+                onClick={handleGenerateClientSecret}
+              />
+            </HStack>
 
-        {app.cicd.credentials.length === 0 ? (
-          <Card padding={6}>
-            <EmptyState
-              title="暂无 CI/CD 凭证"
-              description="绑定 OIDC 联邦身份或创建部署密钥，使流水线安全写入配置与 Scopes"
-              icon={<Icon icon={KeyIcon} size="lg" />}
-              actions={
-                <Button
-                  label="新建凭证"
-                  icon={<Icon icon={PlusIcon} size="sm" />}
-                  variant="primary"
-                  onClick={() => setCreateCredOpen(true)}
+            {app.clientSecrets.length === 0 ? (
+              <Card padding={6}>
+                <EmptyState
+                  title="暂无应用调用密钥"
+                  description="如该子应用需要主动调用其他内部服务，可生成 Client Secret"
+                  icon={<Icon icon={KeyIcon} size="lg" />}
+                  actions={
+                    <Button
+                      label="生成新密钥"
+                      icon={<Icon icon={PlusIcon} size="sm" />}
+                      variant="primary"
+                      onClick={handleGenerateClientSecret}
+                    />
+                  }
                 />
-              }
-            />
-          </Card>
-        ) : (
-          <VStack gap={3} role="list" aria-label="CI/CD 身份凭证列表">
-            {app.cicd.credentials.map((cred) => {
-              const isRevealed = Boolean(revealedCredentials[cred.id]);
-              return (
-                <Card key={cred.id} padding={4} role="listitem">
-                  <VStack gap={3}>
-                    <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
-                      <HStack gap={2} vAlign="center" wrap="wrap">
-                        <Icon icon={KeyIcon} size="sm" color="secondary" />
-                        <Text type="label">{cred.name}</Text>
-                        <Badge
-                          label={cred.type === "oidc_federation" ? "OIDC 联邦" : "部署密钥"}
-                          variant={cred.type === "oidc_federation" ? "info" : "neutral"}
-                        />
-                        <Text type="supporting" color="secondary">
-                          {cred.provider}
-                        </Text>
-                      </HStack>
+              </Card>
+            ) : (
+              <VStack gap={3} role="list" aria-label="Client secrets">
+                {app.clientSecrets.map((secret) => {
+                  const isRevealed = Boolean(revealedSecrets[secret.id]);
+                  const canDelete = app.clientSecrets.length > 1;
+                  return (
+                    <Card key={secret.id} padding={4} role="listitem">
+                      <VStack gap={3}>
+                        <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+                          <HStack gap={2} vAlign="center" style={{ minInlineSize: 0, flex: 1 }}>
+                            <Icon icon="wrench" size="sm" color="secondary" />
+                            <StackItem size="fill" style={{ minInlineSize: 0 }}>
+                              <Text type="code" style={{ overflowWrap: "anywhere" }}>
+                                {isRevealed
+                                  ? secret.secretPreview
+                                  : `ac_sec_••••••••${secret.lastFour}`}
+                              </Text>
+                            </StackItem>
+                          </HStack>
 
-                      <HStack gap={1} vAlign="center">
-                        {cred.type === "deploy_token" && cred.secretPreview && (
-                          <>
+                          <HStack gap={1} vAlign="center">
                             {isRevealed && (
                               <Button
                                 label="复制"
                                 icon={<Icon icon="copy" size="sm" />}
                                 variant="ghost"
                                 size="sm"
-                                onClick={() => copyText(cred.secretPreview ?? "", cred.name)}
+                                onClick={() => copyText(secret.secretPreview, "Client Secret")}
                               />
                             )}
                             <Button
@@ -315,117 +320,265 @@ export function InternalAppIntegrationsTab({ app }: { app: InternalApp }) {
                               variant="ghost"
                               size="sm"
                               onClick={() =>
-                                setRevealedCredentials((prev) => ({
+                                setRevealedSecrets((prev) => ({
                                   ...prev,
-                                  [cred.id]: !isRevealed,
+                                  [secret.id]: !isRevealed,
                                 }))
                               }
                             />
                             <Button
-                              label="轮换"
+                              label="删除"
                               variant="ghost"
                               size="sm"
-                              onClick={() => {
-                                rotateCredential(app.id, cred.id);
-                                setRevealedCredentials((prev) => ({ ...prev, [cred.id]: true }));
-                                toast({
-                                  body: `已为「${cred.name}」轮换新密钥`,
-                                  uniqueID: "internal-app-cred-rotate",
-                                });
-                              }}
+                              isDisabled={!canDelete}
+                              tooltip={!canDelete ? "至少保留一枚密钥" : undefined}
+                              onClick={() => setDeletingSecret(secret)}
                             />
-                          </>
-                        )}
-                        <Button
-                          label="吊销"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setRevokingCredential(cred)}
-                        />
-                      </HStack>
-                    </HStack>
+                          </HStack>
+                        </HStack>
 
-                    <div className="internal-app-surface-box">
-                      {cred.type === "oidc_federation" ? (
-                        <Text type="code" style={{ overflowWrap: "anywhere" }}>
-                          sub: {cred.subjectPattern}
-                        </Text>
-                      ) : (
-                        <Text type="code" style={{ overflowWrap: "anywhere" }}>
-                          {isRevealed
-                            ? cred.secretPreview
-                            : `ac_live_••••••••••••${cred.tokenLastFour ?? "0000"}`}
-                        </Text>
-                      )}
-                    </div>
-
-                    <HStack gap={3} wrap="wrap">
-                      <Text type="supporting" color="secondary">
-                        权限：{cred.scopes.join(", ")}
-                      </Text>
-                      <Text type="supporting" color="secondary">
-                        {cred.lastUsedAt
-                          ? `最近使用：${dateFormatter.format(new Date(cred.lastUsedAt))}`
-                          : "从未使用"}
-                      </Text>
-                    </HStack>
-                  </VStack>
-                </Card>
-              );
-            })}
+                        <HStack gap={3} wrap="wrap">
+                          <Text type="supporting" color="secondary" className="tabular-nums">
+                            {`创建于 ${dateFormatter.format(new Date(secret.createdAt))}`}
+                          </Text>
+                          <Text type="supporting" color="secondary">
+                            {`创建者：${secret.createdBy}`}
+                          </Text>
+                          <Text type="supporting" color="secondary" className="tabular-nums">
+                            {secret.lastUsedAt
+                              ? `最近使用：${dateFormatter.format(new Date(secret.lastUsedAt))}`
+                              : "从未使用"}
+                          </Text>
+                        </HStack>
+                      </VStack>
+                    </Card>
+                  );
+                })}
+              </VStack>
+            )}
           </VStack>
-        )}
-      </VStack>
 
-      {/* Right column: Live Pipeline Templates */}
-      <VStack gap={4} style={{ minInlineSize: 0 }}>
-        <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
-          <VStack gap={0.5}>
-            <Heading level={3} accessibilityLevel={2}>
-              流水线集成模板
-            </Heading>
-            <Text type="supporting" color="secondary">
-              自动填入当前应用标识、分支规则与已启用的 Scopes
-            </Text>
+          <VStack gap={4} style={{ minInlineSize: 0 }}>
+            <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+              <VStack gap={0.5}>
+                <Heading level={3} accessibilityLevel={2}>
+                  服务端接入模板
+                </Heading>
+                <Text type="supporting" color="secondary">
+                  自动填入应用标识、Traefik 网关标签与 M2M 换票客户端
+                </Text>
+              </VStack>
+              <SegmentedControl
+                label="选择服务端接入模板"
+                value={runtimeTemplate}
+                onChange={(value) => setRuntimeTemplate(value as "traefik" | "m2m")}
+                size="sm"
+              >
+                <SegmentedControlItem value="traefik" label="Traefik Labels" />
+                <SegmentedControlItem value="m2m" label="M2M 调用" />
+              </SegmentedControl>
+            </HStack>
+
+            <CodeBlock
+              code={snippetCode}
+              language={snippetLanguage}
+              width="100%"
+              hasCopyButton
+              hasLanguageLabel
+              hasLineNumbers
+              size="sm"
+            />
           </VStack>
-          <SegmentedControl
-            label="选择 CI/CD 模板"
-            value={snippetTemplate}
-            onChange={(value) => setSnippetTemplate(value as "github" | "gitlab" | "manifest")}
-            size="sm"
-          >
-            <SegmentedControlItem value="github" label="GitHub Actions" />
-            <SegmentedControlItem value="gitlab" label="GitLab CI" />
-            <SegmentedControlItem value="manifest" label="auth-center.yaml" />
-          </SegmentedControl>
-        </HStack>
+        </VStack>
+      ) : (
+        <VStack gap={6} style={{ minInlineSize: 0 }}>
+          <VStack gap={4} style={{ minInlineSize: 0 }}>
+            <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+              <VStack gap={0.5}>
+                <Heading level={3} accessibilityLevel={2}>
+                  GitHub Actions 同步凭证
+                </Heading>
+                <Text type="supporting" color="secondary">
+                  仅用于 GitHub Actions 在发版时同步约定路径中的 Scope 声明
+                </Text>
+              </VStack>
+              <Button
+                label="新建凭证"
+                icon={<Icon icon={PlusIcon} size="sm" />}
+                variant="primary"
+                onClick={() => setCreateCredOpen(true)}
+              />
+            </HStack>
 
-        <CodeBlock
-          code={snippetCode}
-          language="yaml"
-          width="100%"
-          hasCopyButton
-          hasLanguageLabel
-          hasLineNumbers
-          size="sm"
-        />
-      </VStack>
+            {app.syncCredentials.length === 0 ? (
+              <Card padding={6}>
+                <EmptyState
+                  title="暂无 GitHub Actions 同步凭证"
+                  description="推荐绑定 GitHub OIDC 免密钥联邦身份，或创建 Deploy Token 写入仓库 Secrets"
+                  icon={<Icon icon={KeyIcon} size="lg" />}
+                  actions={
+                    <Button
+                      label="新建凭证"
+                      icon={<Icon icon={PlusIcon} size="sm" />}
+                      variant="primary"
+                      onClick={() => setCreateCredOpen(true)}
+                    />
+                  }
+                />
+              </Card>
+            ) : (
+              <VStack gap={3} role="list" aria-label="GitHub Actions 同步凭证列表">
+                {app.syncCredentials.map((cred) => {
+                  const isRevealed = Boolean(revealedSyncCreds[cred.id]);
+                  return (
+                    <Card key={cred.id} padding={4} role="listitem">
+                      <VStack gap={3}>
+                        <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+                          <HStack gap={2} vAlign="center" wrap="wrap">
+                            <Icon icon={KeyIcon} size="sm" color="secondary" />
+                            <Text type="label">{cred.name}</Text>
+                            <Badge
+                              label={cred.type === "oidc_federation" ? "GitHub OIDC" : "Deploy Token"}
+                              variant={cred.type === "oidc_federation" ? "info" : "neutral"}
+                            />
+                          </HStack>
+
+                          <HStack gap={1} vAlign="center">
+                            {cred.type === "deploy_token" && cred.secretPreview && (
+                              <>
+                                {isRevealed && (
+                                  <Button
+                                    label="复制"
+                                    icon={<Icon icon="copy" size="sm" />}
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => copyText(cred.secretPreview ?? "", cred.name)}
+                                  />
+                                )}
+                                <Button
+                                  label={isRevealed ? "隐藏" : "查看"}
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    setRevealedSyncCreds((prev) => ({
+                                      ...prev,
+                                      [cred.id]: !isRevealed,
+                                    }))
+                                  }
+                                />
+                              </>
+                            )}
+                            <Button
+                              label="吊销"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setRevokingCredential(cred)}
+                            />
+                          </HStack>
+                        </HStack>
+
+                        <div className="internal-app-surface-box">
+                          {cred.type === "oidc_federation" ? (
+                            <Text type="code" style={{ overflowWrap: "anywhere" }}>
+                              {`sub: ${cred.subjectPattern ?? ""}`}
+                            </Text>
+                          ) : (
+                            <Text type="code" style={{ overflowWrap: "anywhere" }}>
+                              {isRevealed
+                                ? cred.secretPreview
+                                : `ac_sync_••••••••••••${cred.tokenLastFour ?? "0000"}`}
+                            </Text>
+                          )}
+                        </div>
+
+                        <HStack gap={3} wrap="wrap">
+                          <Text type="supporting" color="secondary">
+                            {`权限：scopes:sync（${app.namespacePrefix}:*）`}
+                          </Text>
+                          <Text type="supporting" color="secondary" className="tabular-nums">
+                            {cred.lastUsedAt
+                              ? `最近使用：${dateFormatter.format(new Date(cred.lastUsedAt))}`
+                              : "从未使用"}
+                          </Text>
+                        </HStack>
+                      </VStack>
+                    </Card>
+                  );
+                })}
+              </VStack>
+            )}
+          </VStack>
+
+          <VStack gap={4} style={{ minInlineSize: 0 }}>
+            <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+              <VStack gap={0.5}>
+                <Heading level={3} accessibilityLevel={2}>
+                  CI 同步模板
+                </Heading>
+                <Text type="supporting" color="secondary">
+                  自动填入当前约定路径、监听分支与同步 Workflow
+                </Text>
+              </VStack>
+              <SegmentedControl
+                label="选择 CI 同步模板"
+                value={githubTemplate}
+                onChange={(value) => setGithubTemplate(value as "scopes" | "github")}
+                size="sm"
+              >
+                <SegmentedControlItem value="scopes" label="scopes.json" />
+                <SegmentedControlItem value="github" label="GitHub Actions" />
+              </SegmentedControl>
+            </HStack>
+
+            <CodeBlock
+              code={snippetCode}
+              language={snippetLanguage}
+              width="100%"
+              hasCopyButton
+              hasLanguageLabel
+              hasLineNumbers
+              size="sm"
+            />
+          </VStack>
+        </VStack>
+      )}
 
       {createCredOpen && (
-        <CreateCredentialDialog app={app} isOpen={createCredOpen} onOpenChange={setCreateCredOpen} />
+        <CreateGitHubCredentialDialog
+          app={app}
+          isOpen={createCredOpen}
+          onOpenChange={setCreateCredOpen}
+          onCreated={(created) => {
+            if (created.type === "deploy_token") {
+              setRevealedSyncCreds((prev) => ({ ...prev, [created.id]: true }));
+            }
+          }}
+        />
       )}
+
+      <AlertDialog
+        isOpen={deletingSecret !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeletingSecret(null);
+        }}
+        title="删除这枚密钥？"
+        description={`删除后，尾号 ${deletingSecret?.lastFour ?? ""} 的 Client Secret 将立即失效`}
+        actionLabel="删除密钥"
+        cancelLabel="取消"
+        onAction={handleConfirmDeleteSecret}
+      />
 
       <AlertDialog
         isOpen={revokingCredential !== null}
         onOpenChange={(open) => {
           if (!open) setRevokingCredential(null);
         }}
-        title="吊销这枚 CI/CD 凭证？"
-        description={`吊销「${revokingCredential?.name ?? ""}」后，使用该身份的自动化流水线将立即失去同步权限`}
+        title="吊销这枚同步凭证？"
+        description={`吊销「${revokingCredential?.name ?? ""}」后，GitHub Actions 将无法继续同步 ${app.scopeManifestPath}`}
         actionLabel="吊销凭证"
         cancelLabel="取消"
-        onAction={handleConfirmRevoke}
+        onAction={handleConfirmRevokeSync}
       />
-    </div>
+    </SecondaryVerticalNav>
   );
 }

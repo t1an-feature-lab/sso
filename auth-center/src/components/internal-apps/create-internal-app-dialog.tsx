@@ -8,12 +8,10 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
-import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { applicationIdenticon } from "@/common/application-identicon";
-import { AUTH_MODE_LABELS, type SsoAuthMode } from "@/common/internal-apps-mock";
 import { useAppToast } from "@/components/app-toast";
 import { useInternalAppsStore } from "@/components/internal-apps/use-internal-apps-store";
 
@@ -50,7 +48,6 @@ export function CreateInternalAppDialog({
   const [appKey, setAppKey] = useState("");
   const [appKeyEdited, setAppKeyEdited] = useState(false);
   const [description, setDescription] = useState("");
-  const [authMode, setAuthMode] = useState<SsoAuthMode>("hybrid");
   const [baseUrl, setBaseUrl] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -105,7 +102,6 @@ export function CreateInternalAppDialog({
       name: trimmedName,
       appKey: trimmedKey,
       description,
-      authMode,
       baseUrl: trimmedBaseUrl,
     });
 
@@ -147,7 +143,7 @@ export function CreateInternalAppDialog({
                     label="应用名称"
                     value={name}
                     onChange={handleNameChange}
-                    placeholder="例如：审批中心"
+                    placeholder="例如：运维工作台"
                     status={status("name")}
                     hasAutoFocus
                     isRequired
@@ -157,8 +153,8 @@ export function CreateInternalAppDialog({
                     label="应用标识"
                     value={appKey}
                     onChange={handleAppKeyChange}
-                    placeholder="internal.approval"
-                    description="全局唯一标识，用于 SSO 会话鉴权与 CI/CD 声明式配置"
+                    placeholder="internal.ops-console"
+                    description="全局唯一标识，同时用作 M2M Client ID 与 Scope 命名空间前缀"
                     status={status("appKey")}
                     hasSpellCheck={false}
                     autoCapitalize="none"
@@ -175,17 +171,6 @@ export function CreateInternalAppDialog({
                     isOptional
                     width="100%"
                   />
-                  <Selector
-                    label="认证模式"
-                    value={authMode}
-                    onChange={(value) => setAuthMode(value as SsoAuthMode)}
-                    options={[
-                      { value: "hybrid", label: AUTH_MODE_LABELS.hybrid },
-                      { value: "session_cookie", label: AUTH_MODE_LABELS.session_cookie },
-                      { value: "token_exchange", label: AUTH_MODE_LABELS.token_exchange },
-                    ]}
-                    width="100%"
-                  />
                   <TextInput
                     label="应用地址"
                     type="url"
@@ -194,7 +179,7 @@ export function CreateInternalAppDialog({
                       setBaseUrl(value);
                       if (errors.baseUrl) setErrors((prev) => ({ ...prev, baseUrl: "" }));
                     }}
-                    placeholder="https://app.internal.local"
+                    placeholder="https://app.corp.internal.local"
                     status={status("baseUrl")}
                     hasSpellCheck={false}
                     autoCapitalize="none"

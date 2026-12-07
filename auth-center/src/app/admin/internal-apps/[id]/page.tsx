@@ -16,6 +16,8 @@ export default async function InternalAppDetailPage({
     tab?: string | string[];
     section?: string | string[];
     provider?: string | string[];
+    sub?: string | string[];
+    kind?: string | string[];
   }>;
 }) {
   const user = await requireAdmin();
@@ -29,6 +31,8 @@ export default async function InternalAppDetailPage({
           tab={firstSearchParam(query.tab)}
           cicdSection={firstSearchParam(query.section)}
           scopeProvider={firstSearchParam(query.provider)}
+          integrationSection={firstSearchParam(query.sub)}
+          sessionKind={firstSearchParam(query.kind)}
         />
       }
     >

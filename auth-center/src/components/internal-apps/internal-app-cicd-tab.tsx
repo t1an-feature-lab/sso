@@ -1,13 +1,10 @@
 "use client";
 
-import { Fragment, useId, useState, type FormEvent } from "react";
-import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Fragment, useId, useMemo, useState, useSyncExternalStore, type FormEvent } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Code } from "@astryxdesign/core/Code";
-import { CodeBlock } from "@astryxdesign/core/CodeBlock";
 import { Divider } from "@astryxdesign/core/Divider";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { FormLayout } from "@astryxdesign/core/FormLayout";
@@ -16,31 +13,28 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
-import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import {
-  buildReleaseDiff,
-  getOverallSyncState,
-  getReleaseStages,
-  SYNC_STATUS_META,
-  TRIGGER_LABELS,
-  type CiCdReleaseRecord,
+  formatEndpointRoute,
+  getScopeSyncStatus,
+  SCOPE_SYNC_STATUS_META,
   type InternalApp,
 } from "@/common/internal-apps-mock";
 import { useAppToast } from "@/components/app-toast";
+import { HistoryIcon, ShieldIcon, SlidersIcon } from "@/components/internal-apps/icons";
 import {
-  GitBranchIcon,
-  HistoryIcon,
-  RefreshIcon,
-  RocketIcon,
-  SlidersIcon,
-} from "@/components/internal-apps/icons";
+  ScopeEndpointsDrawer,
+  type ScopeEndpointSheetData,
+} from "@/components/internal-apps/scope-endpoints-drawer";
 import {
   SecondaryVerticalNav,
   type SecondaryNavItem,
 } from "@/components/internal-apps/secondary-vertical-nav";
 import { useInternalAppsStore } from "@/components/internal-apps/use-internal-apps-store";
+
+export const CICD_SECTIONS = ["settings", "scopes", "history"] as const;
+export type CiCdSection = (typeof CICD_SECTIONS)[number];
 
 const dateFormatter = new Intl.DateTimeFormat("zh-CN", {
   dateStyle: "medium",
@@ -48,339 +42,351 @@ const dateFormatter = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
 });
 
-function ReleaseStageCard({
-  app,
-  release,
-}: {
-  app: InternalApp;
-  release: CiCdReleaseRecord;
-}) {
-  const [showDiff, setShowDiff] = useState(false);
+const subscribeNoop = () => () => {};
+const getClientOrigin = () => window.location.origin;
+const getServerOrigin = () => "https://auth.corp.internal.local";
 
-  const stages = getReleaseStages(release);
-  const completedStagesCount = stages.filter((step) => step.status === "done").length;
-  const progressWidth =
-    stages.length > 0
-      ? release.status === "failed"
-        ? `${Math.round(((completedStagesCount + 1) / stages.length) * 100)}%`
-        : "100%"
-      : "0%";
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
-  const diffCode = buildReleaseDiff(app, release);
+function SyncConfigSection({ app }: { app: InternalApp }) {
+  const toast = useAppToast();
+  const { updateCiCdConfig } = useInternalAppsStore();
+  const authOrigin = useSyncExternalStore(subscribeNoop, getClientOrigin, getServerOrigin);
+
+  const [repoUrl, setRepoUrl] = useState(app.repoUrl);
+  const [branchFilter, setBranchFilter] = useState(app.branchFilter);
+  const [scopeManifestPath, setScopeManifestPath] = useState(app.scopeManifestPath);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const syncStatus = getScopeSyncStatus(app);
+  const syncMeta = SCOPE_SYNC_STATUS_META[syncStatus];
+  const latestSync = app.scopeSyncHistory[0] ?? null;
+  const syncEndpoint = `${authOrigin}/internal/scopes/sync`;
+
+  const fieldStatus = (field: string) =>
+    errors[field] ? { type: "error" as const, message: errors[field] } : undefined;
+
+  async function copyEndpoint() {
+    try {
+      await navigator.clipboard.writeText(syncEndpoint);
+      toast({ body: "Scope 同步端点已复制", uniqueID: "internal-app-cicd-copy" });
+    } catch {
+      toast({ body: "复制失败，请手动复制", type: "error", uniqueID: "internal-app-cicd-copy" });
+    }
+  }
+
+  function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextErrors: Record<string, string> = {};
+
+    const trimmedRepo = repoUrl.trim();
+    const trimmedBranch = branchFilter.trim();
+    const trimmedPath = scopeManifestPath.trim().replace(/^\/+/, "");
+
+    if (!trimmedRepo || !isValidHttpUrl(trimmedRepo)) {
+      nextErrors.repoUrl = "请输入有效的 GitHub 仓库地址";
+    }
+    if (!trimmedBranch) {
+      nextErrors.branchFilter = "请输入监听分支规则";
+    }
+    if (!trimmedPath) {
+      nextErrors.scopeManifestPath = "请输入 Scope 声明文件路径";
+    } else if (!trimmedPath.endsWith(".json")) {
+      nextErrors.scopeManifestPath = "声明文件需为 .json 格式";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      toast({ body: "请检查同步配置中的错误提示", type: "error", uniqueID: "internal-app-cicd-save" });
+      return;
+    }
+
+    setErrors({});
+    setRepoUrl(trimmedRepo.replace(/\/+$/, ""));
+    setBranchFilter(trimmedBranch);
+    setScopeManifestPath(trimmedPath);
+    updateCiCdConfig(app.id, {
+      repoUrl: trimmedRepo,
+      branchFilter: trimmedBranch,
+      scopeManifestPath: trimmedPath,
+    });
+    toast({ body: "GitHub Actions 同步配置已保存", uniqueID: "internal-app-cicd-save" });
+  }
 
   return (
-    <Card padding={5}>
-      <VStack gap={4}>
-        <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
-          <VStack gap={1}>
-            <HStack gap={2} vAlign="center" wrap="wrap">
-              <Text type="label" className="tabular-nums">
-                {release.version} · {release.summary}
-              </Text>
-              <Badge
-                label={release.status === "succeeded" ? "成功" : "失败"}
-                variant={release.status === "succeeded" ? "success" : "error"}
-              />
-            </HStack>
-            <Text type="supporting" color="secondary" className="tabular-nums">
-              {`${TRIGGER_LABELS[release.trigger]} @ #${release.commitHash} · ${release.operator} · ${dateFormatter.format(
-                new Date(release.createdAt),
-              )}`}
+    <form onSubmit={handleSave} noValidate>
+      <Card padding={5}>
+        <VStack gap={5}>
+          <VStack gap={0.5}>
+            <Heading level={3} accessibilityLevel={2}>
+              GitHub Actions 同步配置
+            </Heading>
+            <Text type="supporting" color="secondary">
+              配置代码仓库、监听分支与 Scope 声明文件路径，GitHub Actions 推送时自动校验命名空间前缀
             </Text>
           </VStack>
 
-          <Button
-            label={showDiff ? "收起配置差异" : "查看配置差异"}
-            icon={<Icon icon={GitBranchIcon} size="sm" />}
-            variant="secondary"
-            size="sm"
-            onClick={() => setShowDiff((prev) => !prev)}
-          />
-        </HStack>
+          <FormLayout defaultOptionality="required">
+            <TextInput
+              label="GitHub 仓库"
+              type="url"
+              value={repoUrl}
+              onChange={(value) => {
+                setRepoUrl(value);
+                if (errors.repoUrl) setErrors((prev) => ({ ...prev, repoUrl: "" }));
+              }}
+              placeholder="https://github.com/org/repo"
+              status={fieldStatus("repoUrl")}
+              hasSpellCheck={false}
+              autoCapitalize="none"
+              hasAutoCorrect={false}
+              isRequired
+              width="100%"
+            />
 
-        <div className="internal-app-stage-track" aria-hidden="true">
-          <div
-            className="internal-app-stage-fill"
-            data-status={release.status}
-            style={{ inlineSize: progressWidth }}
-          />
-        </div>
-
-        <div className="internal-app-stage-steps" aria-label="流水线执行阶段">
-          {stages.map((step) => (
-            <HStack key={step.id} gap={1.5} vAlign="center">
-              {step.status === "done" && <Icon icon="success" color="success" size="sm" />}
-              {step.status === "failed" && <Icon icon="error" color="error" size="sm" />}
-              {step.status === "skipped" && <Icon icon="clock" color="secondary" size="sm" />}
-              <Text type="supporting" color={step.status === "skipped" ? "secondary" : "primary"}>
-                {step.label}
-              </Text>
-            </HStack>
-          ))}
-        </div>
-
-        {showDiff && (
-          <>
-            <Divider />
-            <VStack gap={3}>
-              <Text type="supporting" weight="medium">
-                配置变更预览
-              </Text>
-              <CodeBlock
-                code={diffCode}
-                language="json"
-                isDiff
+            <div className="internal-app-two-col">
+              <TextInput
+                label="监听分支"
+                value={branchFilter}
+                onChange={(value) => {
+                  setBranchFilter(value);
+                  if (errors.branchFilter) setErrors((prev) => ({ ...prev, branchFilter: "" }));
+                }}
+                placeholder="main"
+                status={fieldStatus("branchFilter")}
+                hasSpellCheck={false}
+                autoCapitalize="none"
+                hasAutoCorrect={false}
+                isRequired
                 width="100%"
-                hasCopyButton
-                title="配置变更预览"
               />
-            </VStack>
-          </>
-        )}
-      </VStack>
-    </Card>
+              <TextInput
+                label="Scope 声明路径"
+                value={scopeManifestPath}
+                onChange={(value) => {
+                  setScopeManifestPath(value);
+                  if (errors.scopeManifestPath) {
+                    setErrors((prev) => ({ ...prev, scopeManifestPath: "" }));
+                  }
+                }}
+                placeholder=".auth-center/scopes.json"
+                status={fieldStatus("scopeManifestPath")}
+                hasSpellCheck={false}
+                autoCapitalize="none"
+                hasAutoCorrect={false}
+                isRequired
+                width="100%"
+              />
+            </div>
+
+            <HStack gap={2} vAlign="end">
+              <StackItem size="fill" style={{ minInlineSize: 0 }}>
+                <TextInput
+                  label="Scope 同步端点"
+                  value={syncEndpoint}
+                  isReadOnly
+                  width="100%"
+                />
+              </StackItem>
+              <IconButton
+                label="复制 Scope 同步端点"
+                tooltip="复制 Scope 同步端点"
+                icon={<Icon icon="copy" size="sm" />}
+                onClick={copyEndpoint}
+              />
+            </HStack>
+
+            <TextInput
+              label="Scope 前缀约束"
+              value={`${app.namespacePrefix}:*`}
+              description="仅允许同步该前缀下的 Scope，防止越权覆盖其他子应用权限"
+              isReadOnly
+              width="100%"
+            />
+          </FormLayout>
+
+          <Divider />
+
+          <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <StatusDot variant={syncMeta.dotVariant} label={syncMeta.label} />
+              <Text type="supporting" weight="medium">
+                {syncMeta.label}
+              </Text>
+              {latestSync ? (
+                <>
+                  <Code>{`#${latestSync.commitHash}`}</Code>
+                  <Text type="supporting" color="secondary" className="tabular-nums">
+                    {dateFormatter.format(new Date(latestSync.createdAt))}
+                  </Text>
+                </>
+              ) : (
+                <Text type="supporting" color="secondary">
+                  尚未收到同步请求
+                </Text>
+              )}
+            </HStack>
+
+            <Button label="保存配置" type="submit" variant="primary" />
+          </HStack>
+        </VStack>
+      </Card>
+    </form>
   );
 }
 
-function PipelineOverviewSection({ app }: { app: InternalApp }) {
-  const toast = useAppToast();
-  const { publishConfig, toggleAutoSync } = useInternalAppsStore();
-  const [confirmPublish, setConfirmPublish] = useState(false);
+function PublishedScopesSection({
+  app,
+  onGoToIntegrations,
+}: {
+  app: InternalApp;
+  onGoToIntegrations: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [inspectingScope, setInspectingScope] = useState<ScopeEndpointSheetData | null>(null);
+  const normalizedQuery = query.trim().toLowerCase();
 
-  const latestRelease = app.cicd.releases[0] ?? null;
-  const { deployment } = app;
-  const syncMeta = SYNC_STATUS_META[deployment.syncStatus];
-  const hasPendingRelease =
-    deployment.syncStatus !== "synced" || deployment.pendingChangesCount > 0;
-  const attention =
-    deployment.syncStatus === "failed"
-      ? "error"
-      : deployment.syncStatus === "drifted" || deployment.syncStatus === "pending"
-        ? "warning"
-        : undefined;
-
-  function handlePublish() {
-    publishConfig(app.id);
-    setConfirmPublish(false);
-    toast({
-      body: "最新配置已同步发布",
-      uniqueID: "internal-app-publish",
+  const visibleScopes = useMemo(() => {
+    if (!normalizedQuery) return app.publishedScopes;
+    return app.publishedScopes.filter((scope) => {
+      const routeFields = scope.routes.flatMap((route) => [
+        route.method,
+        route.path,
+        route.summary,
+      ]);
+      return [scope.key, scope.name, scope.description, ...routeFields].some((field) =>
+        field.toLowerCase().includes(normalizedQuery),
+      );
     });
-  }
-
-  function onPublishAction() {
-    if (app.cicd.webhook.requireApproval) {
-      setConfirmPublish(true);
-      return;
-    }
-    handlePublish();
-  }
+  }, [app.publishedScopes, normalizedQuery]);
 
   return (
-    <VStack gap={5}>
-      <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
-        <VStack gap={0.5}>
-          <Heading level={3} accessibilityLevel={2}>
-            发布流水线
-          </Heading>
-          <Text type="supporting" color="secondary">
-            配置或 Scopes 变更后可触发同步发布，支持配置发布前人工确认
-          </Text>
-        </VStack>
-        <Button
-          label={hasPendingRelease ? "发布配置" : "重新同步"}
-          icon={<Icon icon={RefreshIcon} size="sm" />}
-          variant="primary"
-          onClick={onPublishAction}
-        />
-      </HStack>
+    <VStack gap={4}>
+      <VStack gap={0.5}>
+        <Heading level={3} accessibilityLevel={2}>
+          暴露的 Scope 与路由
+        </Heading>
+        <Text type="supporting" color="secondary">
+          {`由 GitHub Actions 从 ${app.scopeManifestPath} 自动同步，供网关路由鉴权与其他子应用申请`}
+        </Text>
+      </VStack>
 
-      {app.status === "disabled" && (
-        <Banner
-          status="warning"
-          title="当前子应用处于停用状态"
-          description="配置调整与流水线预演仍可正常记录，正式流量放行需先在基本配置启用子应用"
+      {app.publishedScopes.length > 0 && (
+        <TextInput
+          label="搜索暴露的 Scope"
+          isLabelHidden
+          type="search"
+          value={query}
+          onChange={setQuery}
+          placeholder="搜索 Scope 标识、名称或网关路由"
+          startIcon={<Icon icon="search" size="sm" />}
+          hasClear
+          width="100%"
         />
       )}
 
-      <section
-        className="internal-app-stage-card"
-        data-attention={attention}
-        aria-label="当前发布状态"
-      >
-        <VStack gap={3}>
-          <HStack gap={2} vAlign="center" hAlign="between" wrap="wrap">
-            <Text type="label" className="tabular-nums">
-              {deployment.configVersion} · #{deployment.commitHash}
-            </Text>
-            <Badge
-              label={syncMeta.label}
-              variant={
-                deployment.syncStatus === "synced"
-                  ? "success"
-                  : deployment.syncStatus === "failed"
-                    ? "error"
-                    : "warning"
-              }
-            />
-          </HStack>
-
-          <VStack gap={0.5}>
-            <Text type="supporting" color="secondary" className="tabular-nums">
-              {`${deployment.lastSyncedBy} · ${dateFormatter.format(new Date(deployment.lastSyncedAt))}`}
-            </Text>
-            <Text type="code" color="secondary" maxLines={1}>
-              {app.baseUrl}
-            </Text>
-            {deployment.syncStatus === "pending" && (
-              <Text type="supporting" style={{ color: "var(--color-text-warning)" }}>
-                存在未发布的配置或 Scopes 变更
-              </Text>
-            )}
-            {deployment.syncStatus === "drifted" && (
-              <Text type="supporting" style={{ color: "var(--color-text-warning)" }}>
-                当前运行配置与仓库声明存在漂移
-              </Text>
-            )}
-            {deployment.syncStatus === "failed" && (
-              <Text type="supporting" style={{ color: "var(--color-text-error)" }}>
-                最近一次配置同步失败，请检查后重试
-              </Text>
-            )}
-          </VStack>
-        </VStack>
-
-        <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
-          <Switch
-            label="合入后自动同步"
-            size="sm"
-            value={deployment.autoSync}
-            onChange={() => {
-              toggleAutoSync(app.id);
-              toast({
-                body: `已${deployment.autoSync ? "关闭" : "开启"}合入后自动同步`,
-                uniqueID: "internal-app-autosync",
-              });
-            }}
-          />
-          <Button
-            label={hasPendingRelease ? "立即发布" : "重新同步"}
-            icon={<Icon icon={RocketIcon} size="sm" />}
-            variant={hasPendingRelease ? "primary" : "ghost"}
-            size="sm"
-            onClick={onPublishAction}
-          />
-        </HStack>
-      </section>
-
-      {latestRelease && <ReleaseStageCard app={app} release={latestRelease} />}
-
-      <AlertDialog
-        isOpen={confirmPublish}
-        onOpenChange={setConfirmPublish}
-        title="发布最新配置？"
-        description="将当前最新接入配置与 Scopes 同步生效，变更会立即作用于线上会话与权限校验"
-        actionLabel="确认发布"
-        cancelLabel="取消"
-        onAction={handlePublish}
-      />
-    </VStack>
-  );
-}
-
-function ReleaseHistorySection({ app }: { app: InternalApp }) {
-  const toast = useAppToast();
-  const { rollbackRelease } = useInternalAppsStore();
-
-  const [selectedReleaseId, setSelectedReleaseId] = useState<string | null>(
-    app.cicd.releases[0]?.id ?? null,
-  );
-  const [rollbackTarget, setRollbackTarget] = useState<CiCdReleaseRecord | null>(null);
-
-  const selectedRelease =
-    app.cicd.releases.find((item) => item.id === selectedReleaseId) ?? app.cicd.releases[0] ?? null;
-
-  function handleConfirmRollback() {
-    if (!rollbackTarget) return;
-    rollbackRelease(app.id, rollbackTarget.version, rollbackTarget.commitHash);
-    toast({
-      body: `已回滚至版本 ${rollbackTarget.version}`,
-      uniqueID: "internal-app-rollback",
-    });
-    setRollbackTarget(null);
-  }
-
-  return (
-    <VStack gap={5}>
-      {selectedRelease && <ReleaseStageCard app={app} release={selectedRelease} />}
-
       <Card padding={0}>
-        {app.cicd.releases.length === 0 ? (
+        {app.publishedScopes.length === 0 ? (
           <div style={{ padding: "var(--spacing-6)" }}>
             <EmptyState
-              title="暂无发布记录"
-              description="触发配置发布后，记录将实时展示在此处"
-              icon={<Icon icon={HistoryIcon} size="lg" />}
+              title="尚未同步任何 Scope 声明"
+              description="请在仓库维护声明文件并配置 GitHub Actions 同步凭证"
+              icon={<Icon icon={ShieldIcon} size="lg" />}
+              actions={
+                <Button
+                  label="前往凭证与接入"
+                  variant="primary"
+                  onClick={onGoToIntegrations}
+                />
+              }
+            />
+          </div>
+        ) : visibleScopes.length === 0 ? (
+          <div style={{ padding: "var(--spacing-6)" }}>
+            <EmptyState
+              title="没有匹配的 Scope"
+              description="尝试调整搜索关键词"
+              icon={<Icon icon={ShieldIcon} size="lg" />}
+              actions={<Button label="清空搜索" onClick={() => setQuery("")} />}
             />
           </div>
         ) : (
-          <div role="list" aria-label="发布历史列表">
-            {app.cicd.releases.map((record, index) => {
-              const isSelected = selectedRelease?.id === record.id;
-              const isCurrentVersion =
-                app.deployment.configVersion === record.version &&
-                app.deployment.commitHash === record.commitHash;
-              const canRollback = record.status === "succeeded" && !isCurrentVersion;
+          <div role="list" aria-label="本应用暴露的 Scope 与路由">
+            {visibleScopes.map((scope, index) => {
+              const previewRoutes = scope.routes.slice(0, 2);
+              const extraCount = scope.routes.length - previewRoutes.length;
 
               return (
-                <Fragment key={record.id}>
+                <Fragment key={scope.key}>
                   {index > 0 && <Divider />}
-                  <div
-                    role="listitem"
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: "var(--spacing-2)",
-                    }}
-                  >
-                    <button
-                      type="button"
-                      className="internal-app-release-row"
-                      data-selected={isSelected ? "true" : undefined}
-                      aria-current={isSelected ? "true" : undefined}
-                      onClick={() => setSelectedReleaseId(record.id)}
-                    >
-                      <VStack gap={1.5}>
-                        <HStack gap={2} vAlign="center" wrap="wrap">
-                          <Code>{record.version}</Code>
-                          <Text type="label">{record.summary}</Text>
-                          <Badge
-                            label={record.status === "succeeded" ? "成功" : "失败"}
-                            variant={record.status === "succeeded" ? "success" : "error"}
-                          />
-                        </HStack>
+                  <div role="listitem" style={{ padding: "var(--spacing-4) var(--spacing-5)" }}>
+                    <HStack gap={4} vAlign="center" hAlign="between">
+                      <StackItem size="fill" style={{ minInlineSize: 0 }}>
+                        <VStack gap={2}>
+                          <HStack gap={2} vAlign="center" wrap="wrap">
+                            <Text type="label">{scope.name}</Text>
+                            <Code>{scope.key}</Code>
+                            {scope.supportedIdentities.includes("user") && (
+                              <Badge label="用户身份" variant="info" />
+                            )}
+                            {scope.supportedIdentities.includes("app") && (
+                              <Badge label="应用身份" variant="purple" />
+                            )}
+                          </HStack>
+                          <Text type="supporting" color="secondary">
+                            {scope.description}
+                          </Text>
+                          {previewRoutes.length > 0 && (
+                            <HStack gap={1.5} vAlign="center" wrap="wrap">
+                              <Text type="supporting" color="secondary">
+                                网关路由：
+                              </Text>
+                              {previewRoutes.map((route, routeIndex) => {
+                                const routeLabel = formatEndpointRoute(route);
+                                return (
+                                  <Code key={`${routeLabel}-${routeIndex}`}>{routeLabel}</Code>
+                                );
+                              })}
+                              {extraCount > 0 && (
+                                <Text type="supporting" color="secondary">
+                                  {`等 ${scope.routes.length} 个接口`}
+                                </Text>
+                              )}
+                            </HStack>
+                          )}
+                        </VStack>
+                      </StackItem>
 
-                        <Text type="supporting" color="secondary" className="tabular-nums">
-                          {`${TRIGGER_LABELS[record.trigger]} · #${record.commitHash} · ${
-                            record.operator
-                          } · 耗时 ${record.durationSeconds}s · ${dateFormatter.format(
-                            new Date(record.createdAt),
-                          )}`}
-                        </Text>
-                      </VStack>
-                    </button>
-
-                    {canRollback && (
-                      <div style={{ paddingInlineEnd: "var(--spacing-4)", flexShrink: 0 }}>
+                      <div style={{ flexShrink: 0 }}>
                         <Button
-                          label="回滚"
+                          label={
+                            scope.routes.length > 0
+                              ? `查看接口（${scope.routes.length}）`
+                              : "查看详情"
+                          }
                           variant="ghost"
                           size="sm"
-                          onClick={() => setRollbackTarget(record)}
+                          onClick={() =>
+                            setInspectingScope({
+                              key: scope.key,
+                              name: scope.name,
+                              description: scope.description,
+                              providerName: app.name,
+                              providerBaseUrl: app.baseUrl,
+                              supportedIdentities: scope.supportedIdentities,
+                              routes: scope.routes,
+                            })
+                          }
                         />
                       </div>
-                    )}
+                    </HStack>
                   </div>
                 </Fragment>
               );
@@ -389,181 +395,78 @@ function ReleaseHistorySection({ app }: { app: InternalApp }) {
         )}
       </Card>
 
-      <AlertDialog
-        isOpen={rollbackTarget !== null}
+      <ScopeEndpointsDrawer
+        scope={inspectingScope}
+        isOpen={inspectingScope !== null}
         onOpenChange={(open) => {
-          if (!open) setRollbackTarget(null);
+          if (!open) setInspectingScope(null);
         }}
-        title="回滚配置版本？"
-        description={`将配置回滚至版本 ${rollbackTarget?.version ?? ""} (#${rollbackTarget?.commitHash ?? ""})`}
-        actionLabel="确认回滚"
-        cancelLabel="取消"
-        onAction={handleConfirmRollback}
       />
     </VStack>
   );
 }
 
-function PipelineSettingsSection({ app }: { app: InternalApp }) {
-  const toast = useAppToast();
-  const { updateWebhookConfig, testWebhookDelivery } = useInternalAppsStore();
-
-  const [webhookDraft, setWebhookDraft] = useState(() => ({ ...app.cicd.webhook }));
-  const [revealWebhookSecret, setRevealWebhookSecret] = useState(false);
-
-  async function copyText(value: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      toast({ body: `${label} 已复制`, uniqueID: "internal-app-cicd-copy" });
-    } catch {
-      toast({ body: "复制失败，请手动复制", type: "error", uniqueID: "internal-app-cicd-copy" });
-    }
-  }
-
-  function handleSaveWebhook(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    updateWebhookConfig(app.id, webhookDraft);
-    toast({ body: "流水线配置已保存", uniqueID: "internal-app-webhook-save" });
-  }
-
-  function handleTestWebhook() {
-    testWebhookDelivery(app.id);
-    toast({ body: "测试事件发送成功，目标流水线返回 200 OK", uniqueID: "internal-app-webhook-test" });
-  }
-
+function SyncHistorySection({ app }: { app: InternalApp }) {
   return (
-    <form onSubmit={handleSaveWebhook} noValidate>
-      <VStack gap={5}>
-        <Card padding={5}>
-          <VStack gap={5}>
-            <VStack gap={0.5}>
-              <Heading level={3} accessibilityLevel={2}>
-                流水线配置与 Webhook
-              </Heading>
-              <Text type="supporting" color="secondary">
-                配置 GitOps 仓库来源、声明文件路径及 Webhook 触发校验规则
-              </Text>
-            </VStack>
-
-            <FormLayout>
-              <TextInput
-                label="代码仓库"
-                type="url"
-                value={webhookDraft.repoUrl}
-                onChange={(value) => setWebhookDraft((prev) => ({ ...prev, repoUrl: value }))}
-                hasSpellCheck={false}
-                autoCapitalize="none"
-                hasAutoCorrect={false}
-                width="100%"
-              />
-              <div className="internal-app-two-col">
-                <TextInput
-                  label="监听分支"
-                  value={webhookDraft.branchFilter}
-                  onChange={(value) =>
-                    setWebhookDraft((prev) => ({ ...prev, branchFilter: value }))
-                  }
-                  hasSpellCheck={false}
-                  autoCapitalize="none"
-                  hasAutoCorrect={false}
-                  width="100%"
-                />
-                <TextInput
-                  label="声明式配置路径"
-                  value={webhookDraft.configPath}
-                  onChange={(value) => setWebhookDraft((prev) => ({ ...prev, configPath: value }))}
-                  hasSpellCheck={false}
-                  autoCapitalize="none"
-                  hasAutoCorrect={false}
-                  width="100%"
-                />
-              </div>
-
-              <HStack gap={2} vAlign="end">
-                <StackItem size="fill" style={{ minInlineSize: 0 }}>
-                  <TextInput
-                    label="Webhook 接收地址"
-                    value={webhookDraft.webhookUrl}
-                    isReadOnly
-                    width="100%"
-                  />
-                </StackItem>
-                <IconButton
-                  label="复制 Webhook 地址"
-                  tooltip="复制 Webhook 地址"
-                  icon={<Icon icon="copy" size="sm" />}
-                  onClick={() => copyText(webhookDraft.webhookUrl, "Webhook 地址")}
-                />
-              </HStack>
-
-              <HStack gap={2} vAlign="end">
-                <StackItem size="fill" style={{ minInlineSize: 0 }}>
-                  <TextInput
-                    label="Webhook 签名密钥"
-                    value={
-                      revealWebhookSecret
-                        ? webhookDraft.signingSecret
-                        : `••••••••••••${webhookDraft.signingSecret.slice(-4)}`
-                    }
-                    isReadOnly
-                    width="100%"
-                  />
-                </StackItem>
-                <Button
-                  label={revealWebhookSecret ? "隐藏" : "查看"}
-                  onClick={() => setRevealWebhookSecret((prev) => !prev)}
-                />
-                <IconButton
-                  label="复制签名密钥"
-                  tooltip="复制签名密钥"
-                  icon={<Icon icon="copy" size="sm" />}
-                  onClick={() => copyText(webhookDraft.signingSecret, "签名密钥")}
-                />
-              </HStack>
-            </FormLayout>
-
-            <Divider />
-
-            <VStack gap={3}>
-              <Switch
-                label="启用 Webhook 自动触发同步"
-                description="收到代码仓库推送事件后，校验签名并自动同步声明变更"
-                value={webhookDraft.enabled}
-                onChange={(checked) => setWebhookDraft((prev) => ({ ...prev, enabled: checked }))}
-              />
-              <Switch
-                label="监听分支提交后自动同步配置"
-                description="代码合入监听分支后自动同步接入配置与 Scopes"
-                value={webhookDraft.autoSync}
-                onChange={(checked) => setWebhookDraft((prev) => ({ ...prev, autoSync: checked }))}
-              />
-              <Switch
-                label="发布配置需人工确认"
-                description="阻断无审批的自动配置推送，保障线上会话与 Scopes 安全"
-                value={webhookDraft.requireApproval}
-                onChange={(checked) =>
-                  setWebhookDraft((prev) => ({ ...prev, requireApproval: checked }))
-                }
-              />
-            </VStack>
-
-            <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
-              <Text type="supporting" color="secondary">
-                {app.cicd.webhook.lastDeliveryAt
-                  ? `最近测试投递：${dateFormatter.format(
-                      new Date(app.cicd.webhook.lastDeliveryAt),
-                    )} · ${app.cicd.webhook.lastDeliveryStatus === "ok" ? "成功" : "异常"}`
-                  : "尚未发送测试事件"}
-              </Text>
-              <HStack gap={2} wrap="wrap">
-                <Button label="发送测试事件" onClick={handleTestWebhook} />
-                <Button label="保存配置" type="submit" variant="primary" />
-              </HStack>
-            </HStack>
-          </VStack>
-        </Card>
+    <VStack gap={4}>
+      <VStack gap={0.5}>
+        <Heading level={3} accessibilityLevel={2}>
+          同步记录
+        </Heading>
+        <Text type="supporting" color="secondary">
+          展示 GitHub Actions 调用 PUT /internal/scopes/sync 的历史记录与校验结果
+        </Text>
       </VStack>
-    </form>
+
+      <Card padding={0}>
+        {app.scopeSyncHistory.length === 0 ? (
+          <div style={{ padding: "var(--spacing-6)" }}>
+            <EmptyState
+              title="暂无同步记录"
+              description="触发 GitHub Actions 同步后，记录将实时展示在此处"
+              icon={<Icon icon={HistoryIcon} size="lg" />}
+            />
+          </div>
+        ) : (
+          <div role="list" aria-label="Scope 同步记录">
+            {app.scopeSyncHistory.map((record, index) => (
+              <Fragment key={record.id}>
+                {index > 0 && <Divider />}
+                <div role="listitem" style={{ padding: "var(--spacing-4) var(--spacing-5)" }}>
+                  <VStack gap={2}>
+                    <HStack gap={2} vAlign="center" hAlign="between" wrap="wrap">
+                      <HStack gap={2} vAlign="center" wrap="wrap">
+                        <Code>{`#${record.commitHash}`}</Code>
+                        <Badge
+                          label={record.status === "succeeded" ? "同步成功" : "已拦截"}
+                          variant={record.status === "succeeded" ? "success" : "error"}
+                        />
+                        <Code>{record.manifestPath}</Code>
+                      </HStack>
+                      <Text type="supporting" color="secondary" className="tabular-nums">
+                        {dateFormatter.format(new Date(record.createdAt))}
+                      </Text>
+                    </HStack>
+                    <Text type="supporting">{record.summary}</Text>
+                    {record.status === "succeeded" ? (
+                      <Text type="supporting" color="secondary" className="tabular-nums">
+                        {`新增 ${record.addedCount} · 更新 ${record.updatedCount} · 移除 ${record.removedCount}`}
+                      </Text>
+                    ) : (
+                      record.errorMessage && (
+                        <Text type="supporting" style={{ color: "var(--color-text-error)" }}>
+                          {record.errorMessage}
+                        </Text>
+                      )
+                    )}
+                  </VStack>
+                </div>
+              </Fragment>
+            ))}
+          </div>
+        )}
+      </Card>
+    </VStack>
   );
 }
 
@@ -571,46 +474,48 @@ export function InternalAppCiCdTab({
   app,
   section,
   onSectionChange,
+  onGoToIntegrations,
 }: {
   app: InternalApp;
-  section: string;
-  onSectionChange: (nextSection: string) => void;
+  section: CiCdSection;
+  onSectionChange: (nextSection: CiCdSection) => void;
+  onGoToIntegrations: () => void;
 }) {
   const panelPrefix = useId();
-  const overallSync = getOverallSyncState(app);
-  const overallSyncMeta = SYNC_STATUS_META[overallSync];
+  const syncStatus = getScopeSyncStatus(app);
+  const syncMeta = SCOPE_SYNC_STATUS_META[syncStatus];
 
   const items: readonly SecondaryNavItem[] = [
+    { value: "settings", label: "同步配置", icon: SlidersIcon },
     {
-      value: "pipeline",
-      label: "发布流水线",
-      icon: RocketIcon,
+      value: "scopes",
+      label: "暴露的 Scope",
+      icon: ShieldIcon,
       endContent:
-        overallSync !== "synced" ? (
-          <StatusDot variant={overallSyncMeta.dotVariant} label={overallSyncMeta.label} />
+        syncStatus === "failed" ? (
+          <StatusDot variant={syncMeta.dotVariant} label={syncMeta.label} />
         ) : undefined,
     },
-    {
-      value: "history",
-      label: "发布历史",
-      icon: HistoryIcon,
-    },
-    { value: "settings", label: "流水线配置", icon: SlidersIcon },
+    { value: "history", label: "同步记录", icon: HistoryIcon },
   ];
 
-  const activeSection = items.some((item) => item.value === section) ? section : "pipeline";
+  const activeSection: CiCdSection = items.some((item) => item.value === section)
+    ? section
+    : "settings";
 
   return (
     <SecondaryVerticalNav
       ariaLabel="CI/CD 子导航"
       items={items}
       value={activeSection}
-      onChange={onSectionChange}
+      onChange={(next) => onSectionChange(next as CiCdSection)}
       panelIdPrefix={panelPrefix}
     >
-      {activeSection === "pipeline" && <PipelineOverviewSection app={app} />}
-      {activeSection === "history" && <ReleaseHistorySection app={app} />}
-      {activeSection === "settings" && <PipelineSettingsSection app={app} />}
+      {activeSection === "settings" && <SyncConfigSection app={app} />}
+      {activeSection === "scopes" && (
+        <PublishedScopesSection app={app} onGoToIntegrations={onGoToIntegrations} />
+      )}
+      {activeSection === "history" && <SyncHistorySection app={app} />}
     </SecondaryVerticalNav>
   );
 }

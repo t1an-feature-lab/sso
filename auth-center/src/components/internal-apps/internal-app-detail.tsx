@@ -3,7 +3,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Avatar } from "@astryxdesign/core/Avatar";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Divider } from "@astryxdesign/core/Divider";
@@ -21,26 +20,32 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { applicationIdenticon } from "@/common/application-identicon";
-import {
-  AUTH_MODE_LABELS,
-  type InternalApp,
-  type ScopeIdentityFilter,
-} from "@/common/internal-apps-mock";
+import type { InternalApp, ScopeIdentityFilter } from "@/common/internal-apps-mock";
 import type { PublicUser } from "@/common/types";
 import { useAppToast } from "@/components/app-toast";
 import { BookIcon } from "@/components/internal-apps/icons";
-import { InternalAppCiCdTab } from "@/components/internal-apps/internal-app-cicd-tab";
+import {
+  CICD_SECTIONS,
+  InternalAppCiCdTab,
+  type CiCdSection,
+} from "@/components/internal-apps/internal-app-cicd-tab";
 import { InternalAppConfigTab } from "@/components/internal-apps/internal-app-config-tab";
 import { InternalAppDetailSkeleton } from "@/components/internal-apps/internal-app-detail-skeleton";
-import { InternalAppIntegrationsTab } from "@/components/internal-apps/internal-app-integrations-tab";
+import {
+  InternalAppIntegrationsTab,
+  type IntegrationSection,
+} from "@/components/internal-apps/internal-app-integrations-tab";
 import { InternalAppScopesTab } from "@/components/internal-apps/internal-app-scopes-tab";
+import {
+  InternalAppSessionsTab,
+  type SessionKind,
+} from "@/components/internal-apps/internal-app-sessions-tab";
 import { TopBarAccountMenu } from "@/components/internal-apps/top-bar-account-menu";
 import { useInternalAppsStore } from "@/components/internal-apps/use-internal-apps-store";
 import "@/components/internal-apps/internal-apps.css";
 
-const PRIMARY_TABS = ["config", "scopes", "cicd", "integrations"] as const;
+const PRIMARY_TABS = ["config", "scopes", "cicd", "integrations", "sessions"] as const;
 type PrimaryTab = (typeof PRIMARY_TABS)[number];
-const CICD_SECTIONS = ["pipeline", "history", "settings"] as const;
 
 const dateFormatter = new Intl.DateTimeFormat("en-CA", {
   year: "numeric",
@@ -82,15 +87,19 @@ export function InternalAppDetail({ appId, user }: { appId: string; user: Public
     ? (rawTab as PrimaryTab)
     : "config";
   const rawSection = searchParams.get("section");
-  const cicdSection =
-    rawSection && CICD_SECTIONS.includes(rawSection as (typeof CICD_SECTIONS)[number])
-      ? rawSection
-      : "pipeline";
+  const cicdSection: CiCdSection =
+    rawSection && CICD_SECTIONS.includes(rawSection as CiCdSection)
+      ? (rawSection as CiCdSection)
+      : "settings";
   const rawIdentity = searchParams.get("identity");
   const scopeIdentity: ScopeIdentityFilter =
     rawIdentity === "user" || rawIdentity === "app" ? rawIdentity : "all";
   const rawProvider = searchParams.get("provider");
   const scopeProvider = rawProvider?.trim() || "all";
+  const rawSessionKind = searchParams.get("kind");
+  const sessionKind: SessionKind = rawSessionKind === "tokens" ? "tokens" : "users";
+  const rawSub = searchParams.get("sub");
+  const integrationSection: IntegrationSection = rawSub === "github" ? "github" : "runtime";
 
   const appOptions = useMemo<SelectorOptionData[]>(
     () =>
@@ -108,7 +117,7 @@ export function InternalAppDetail({ appId, user }: { appId: string; user: Public
           />
         ),
       })),
-    [apps]
+    [apps],
   );
 
   function handleSwitchApp(nextAppId: string) {
@@ -117,17 +126,25 @@ export function InternalAppDetail({ appId, user }: { appId: string; user: Public
     if (tab !== "config") {
       params.set("tab", tab);
     }
-    if (tab === "cicd" && cicdSection !== "pipeline") {
+    if (tab === "scopes") {
+      if (scopeIdentity !== "all") params.set("identity", scopeIdentity);
+      if (scopeProvider !== "all") {
+        params.set("provider", scopeProvider === appId ? nextAppId : scopeProvider);
+      }
+    }
+    if (tab === "cicd" && cicdSection !== "settings") {
       params.set("section", cicdSection);
     }
-    if (tab === "scopes" && scopeIdentity !== "all") {
-      params.set("identity", scopeIdentity);
+    if (tab === "integrations" && integrationSection !== "runtime") {
+      params.set("sub", integrationSection);
     }
-    if (tab === "scopes" && scopeProvider !== "all") {
-      params.set("provider", scopeProvider === appId ? nextAppId : scopeProvider);
+    if (tab === "sessions" && sessionKind !== "users") {
+      params.set("kind", sessionKind);
     }
     const query = params.toString();
-    router.push(query ? `/admin/internal-apps/${nextAppId}?${query}` : `/admin/internal-apps/${nextAppId}`);
+    router.push(
+      query ? `/admin/internal-apps/${nextAppId}?${query}` : `/admin/internal-apps/${nextAppId}`,
+    );
   }
 
   const topBar = (
@@ -211,6 +228,8 @@ export function InternalAppDetail({ appId, user }: { appId: string; user: Public
         tab={tab}
         cicdSection={cicdSection}
         scopeProvider={scopeProvider}
+        integrationSection={integrationSection}
+        sessionKind={sessionKind}
       />
     );
   }
@@ -245,12 +264,53 @@ export function InternalAppDetail({ appId, user }: { appId: string; user: Public
     if (!PRIMARY_TABS.includes(nextTab as PrimaryTab) || nextTab === tab) return;
     const url = new URL(window.location.href);
     url.searchParams.set("tab", nextTab);
-    if (nextTab !== "cicd") {
-      url.searchParams.delete("section");
-    }
     if (nextTab !== "scopes") {
       url.searchParams.delete("identity");
       url.searchParams.delete("provider");
+    }
+    if (nextTab !== "cicd") {
+      url.searchParams.delete("section");
+    }
+    if (nextTab !== "integrations") {
+      url.searchParams.delete("sub");
+    }
+    if (nextTab !== "sessions") {
+      url.searchParams.delete("kind");
+    }
+    window.history.pushState(null, "", url);
+  }
+
+  function setIntegrationSection(nextSection: IntegrationSection) {
+    if (nextSection === integrationSection) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", "integrations");
+    if (nextSection === "runtime") {
+      url.searchParams.delete("sub");
+    } else {
+      url.searchParams.set("sub", nextSection);
+    }
+    window.history.pushState(null, "", url);
+  }
+
+  function openGitHubIntegrations() {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", "integrations");
+    url.searchParams.set("sub", "github");
+    url.searchParams.delete("section");
+    url.searchParams.delete("identity");
+    url.searchParams.delete("provider");
+    url.searchParams.delete("kind");
+    window.history.pushState(null, "", url);
+  }
+
+  function setCiCdSection(nextSection: CiCdSection) {
+    if (nextSection === cicdSection) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", "cicd");
+    if (nextSection === "settings") {
+      url.searchParams.delete("section");
+    } else {
+      url.searchParams.set("section", nextSection);
     }
     window.history.pushState(null, "", url);
   }
@@ -279,16 +339,15 @@ export function InternalAppDetail({ appId, user }: { appId: string; user: Public
     window.history.pushState(null, "", url);
   }
 
-  function setCiCdSection(nextSection: string) {
-    if (
-      !CICD_SECTIONS.includes(nextSection as (typeof CICD_SECTIONS)[number]) ||
-      nextSection === cicdSection
-    ) {
-      return;
-    }
+  function setSessionKind(nextKind: SessionKind) {
+    if (nextKind === sessionKind) return;
     const url = new URL(window.location.href);
-    url.searchParams.set("tab", "cicd");
-    url.searchParams.set("section", nextSection);
+    url.searchParams.set("tab", "sessions");
+    if (nextKind === "users") {
+      url.searchParams.delete("kind");
+    } else {
+      url.searchParams.set("kind", nextKind);
+    }
     window.history.pushState(null, "", url);
   }
 
@@ -317,7 +376,7 @@ export function InternalAppDetail({ appId, user }: { appId: string; user: Public
                 onCopy={copyText}
               />
 
-              <VStack gap={5}>
+              <VStack gap={4}>
                 <TabList
                   value={tab}
                   onChange={setTab}
@@ -327,13 +386,10 @@ export function InternalAppDetail({ appId, user }: { appId: string; user: Public
                   isFullBleed
                 >
                   <Tab value="config" label="基本配置" panelId={`${panelId}-config`} />
-                  <Tab
-                    value="scopes"
-                    label="权限管理"
-                    panelId={`${panelId}-scopes`}
-                  />
+                  <Tab value="scopes" label="权限管理" panelId={`${panelId}-scopes`} />
                   <Tab value="cicd" label="CI/CD" panelId={`${panelId}-cicd`} />
-                  <Tab value="integrations" label="凭证与集成" panelId={`${panelId}-integrations`} />
+                  <Tab value="integrations" label="凭证与接入" panelId={`${panelId}-integrations`} />
+                  <Tab value="sessions" label="会话与令牌" panelId={`${panelId}-sessions`} />
                 </TabList>
 
                 <div
@@ -373,19 +429,40 @@ export function InternalAppDetail({ appId, user }: { appId: string; user: Public
                   <InternalAppCiCdTab
                     key={app.id}
                     app={app}
-                    section={tab === "cicd" ? cicdSection : "pipeline"}
+                    section={tab === "cicd" ? cicdSection : "settings"}
                     onSectionChange={setCiCdSection}
+                    onGoToIntegrations={openGitHubIntegrations}
                   />
                 </div>
 
                 <div
                   id={`${panelId}-integrations`}
                   role="tabpanel"
-                  aria-label="凭证与集成"
+                  aria-label="凭证与接入"
                   hidden={tab !== "integrations"}
                   tabIndex={0}
                 >
-                  <InternalAppIntegrationsTab key={app.id} app={app} />
+                  <InternalAppIntegrationsTab
+                    key={app.id}
+                    app={app}
+                    section={tab === "integrations" ? integrationSection : "runtime"}
+                    onSectionChange={setIntegrationSection}
+                  />
+                </div>
+
+                <div
+                  id={`${panelId}-sessions`}
+                  role="tabpanel"
+                  aria-label="会话与令牌"
+                  hidden={tab !== "sessions"}
+                  tabIndex={0}
+                >
+                  <InternalAppSessionsTab
+                    key={app.id}
+                    app={app}
+                    kind={tab === "sessions" ? sessionKind : "users"}
+                    onKindChange={setSessionKind}
+                  />
                 </div>
               </VStack>
             </VStack>
@@ -514,7 +591,7 @@ function InternalAppHeader({
   function handleToggleStatus(checked: boolean) {
     onUpdateMeta({ status: checked ? "active" : "disabled" });
     toast({
-      body: checked ? "子应用已启用" : "子应用已停用",
+      body: checked ? "子应用已启用" : "子应用已停用，网关将拒绝新请求",
       uniqueID: "internal-app-status",
     });
   }
@@ -570,11 +647,8 @@ function InternalAppHeader({
               </button>
             </Heading>
           )}
-          <span className="internal-app-title-meta">
-            <Badge label={AUTH_MODE_LABELS[app.authMode]} variant="purple" />
-          </span>
           <Tooltip
-            content="停用后，将拒绝该子应用发起的统一登录与会话校验请求"
+            content="停用后，Traefik ForwardAuth 将立即拦截该子应用的浏览器访问与 M2M 令牌校验"
             placement="above"
           >
             <span className="internal-app-status-switch">

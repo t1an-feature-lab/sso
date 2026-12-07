@@ -9,6 +9,7 @@ import { Card } from "@astryxdesign/core/Card";
 import { DropdownMenu, DropdownMenuDivider, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Icon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
 import { Selector } from "@astryxdesign/core/Selector";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
@@ -17,8 +18,8 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { applicationIdenticon } from "@/common/application-identicon";
 import {
-  getOverallSyncState,
-  SYNC_STATUS_META,
+  getScopeSyncStatus,
+  SCOPE_SYNC_STATUS_META,
   type InternalApp,
 } from "@/common/internal-apps-mock";
 import { useAppToast } from "@/components/app-toast";
@@ -28,12 +29,26 @@ import { PlusIcon, RefreshIcon } from "@/components/internal-apps/icons";
 import { useInternalAppsStore } from "@/components/internal-apps/use-internal-apps-store";
 import "@/components/internal-apps/internal-apps.css";
 
+function formatAppUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, "");
+}
+
+function getSafeHttpUrl(baseUrl: string): string | null {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function InternalApps() {
   const toast = useAppToast();
   const { apps, toggleAppStatus, deleteApp, resetDemoData } = useInternalAppsStore();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [syncFilter, setSyncFilter] = useState("all");
   const [createOpen, setCreateOpen] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     app: InternalApp;
@@ -41,26 +56,21 @@ export function InternalApps() {
   } | null>(null);
 
   const normalizedQuery = query.trim().toLowerCase();
-  const hasFilters = Boolean(normalizedQuery) || statusFilter !== "all" || syncFilter !== "all";
+  const hasFilters = Boolean(normalizedQuery) || statusFilter !== "all";
 
   const visibleApps = apps.filter((app) => {
     const matchesStatus = statusFilter === "all" || app.status === statusFilter;
-    const overallSync = getOverallSyncState(app);
-    const matchesSync =
-      syncFilter === "all" ||
-      (syncFilter === "attention" ? overallSync !== "synced" : overallSync === syncFilter);
     const matchesQuery =
       !normalizedQuery ||
-      [app.name, app.appKey, app.description].some((field) =>
+      [app.name, app.appKey, app.baseUrl, app.description].some((field) =>
         field.toLowerCase().includes(normalizedQuery),
       );
-    return matchesStatus && matchesSync && matchesQuery;
+    return matchesStatus && matchesQuery;
   });
 
   function clearFilters() {
     setQuery("");
     setStatusFilter("all");
-    setSyncFilter("all");
   }
 
   function handleConfirm() {
@@ -84,6 +94,15 @@ export function InternalApps() {
     resetDemoData();
     clearFilters();
     toast({ body: "已恢复初始示例数据", type: "info", uniqueID: "internal-app-reset" });
+  }
+
+  async function copyBaseUrl(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast({ body: "应用地址已复制", uniqueID: "internal-app-copy-url" });
+    } catch {
+      toast({ body: "复制失败，请手动复制", type: "error", uniqueID: "internal-app-copy-url" });
+    }
   }
 
   return (
@@ -119,7 +138,7 @@ export function InternalApps() {
               type="search"
               value={query}
               onChange={setQuery}
-              placeholder="搜索子应用名称、标识或简介"
+              placeholder="搜索子应用名称、标识、域名或简介"
               startIcon={<Icon icon="search" size="sm" />}
               hasClear
               width="100%"
@@ -137,19 +156,6 @@ export function InternalApps() {
               { value: "disabled", label: "已停用" },
             ]}
           />
-          <Selector
-            label="发布同步状态"
-            isLabelHidden
-            value={syncFilter}
-            onChange={setSyncFilter}
-            width={148}
-            options={[
-              { value: "all", label: "全部发布状态" },
-              { value: "synced", label: "已同步" },
-              { value: "attention", label: "待处理发布" },
-              { value: "drifted", label: "配置漂移" },
-            ]}
-          />
         </HStack>
 
         {visibleApps.length === 0 ? (
@@ -159,7 +165,7 @@ export function InternalApps() {
               description={
                 hasFilters
                   ? "调整搜索关键词或筛选条件后重试"
-                  : "创建第一个内部子应用，统一管理接入配置、Scopes 与 CI/CD 流程"
+                  : "创建第一个内部子应用，统一管理网关鉴权、Scopes、会话与接入凭证"
               }
               icon={<Icon icon="wrench" size="lg" />}
               actions={
@@ -180,7 +186,10 @@ export function InternalApps() {
           <div className="internal-apps-grid">
             {visibleApps.map((app) => {
               const detailHref = `/admin/internal-apps/${app.id}`;
-              const syncMeta = SYNC_STATUS_META[app.deployment.syncStatus];
+              const syncStatus = getScopeSyncStatus(app);
+              const syncMeta = SCOPE_SYNC_STATUS_META[syncStatus];
+              const appUrl = formatAppUrl(app.baseUrl);
+              const appHref = getSafeHttpUrl(app.baseUrl);
 
               return (
                 <article key={app.id} className="internal-app-card">
@@ -239,9 +248,10 @@ export function InternalApps() {
                           menuWidth={168}
                         >
                           <DropdownMenuItem label="基本配置" href={`${detailHref}?tab=config`} />
-                          <DropdownMenuItem label="Scopes 权限" href={`${detailHref}?tab=scopes`} />
-                          <DropdownMenuItem label="CI/CD 流程" href={`${detailHref}?tab=cicd`} />
-                          <DropdownMenuItem label="凭证与集成" href={`${detailHref}?tab=integrations`} />
+                          <DropdownMenuItem label="权限管理" href={`${detailHref}?tab=scopes`} />
+                          <DropdownMenuItem label="CI/CD" href={`${detailHref}?tab=cicd`} />
+                          <DropdownMenuItem label="凭证与接入" href={`${detailHref}?tab=integrations`} />
+                          <DropdownMenuItem label="会话与令牌" href={`${detailHref}?tab=sessions`} />
                           <DropdownMenuDivider />
                           <DropdownMenuItem
                             label={app.status === "active" ? "停用" : "启用"}
@@ -262,20 +272,47 @@ export function InternalApps() {
                     </Text>
                   </VStack>
 
-                  <div className="internal-app-env-strip" aria-label={`${app.name} 发布状态`}>
+                  <footer className="internal-app-env-strip" aria-label={`${app.name} 域名与同步状态`}>
                     <div className="internal-app-env-cell">
                       <StatusDot
                         variant={syncMeta.dotVariant}
-                        label={syncMeta.label}
+                        label={`Scopes ${syncMeta.label}`}
                       />
                       <Text type="supporting" weight="medium">
-                        {syncMeta.label}
+                        {`Scopes ${syncMeta.label}`}
                       </Text>
                     </div>
-                    <Text type="supporting" color="secondary" className="tabular-nums" maxLines={1}>
-                      {app.deployment.configVersion}
-                    </Text>
-                  </div>
+                    {appUrl && (
+                      <div className="internal-app-env-domain">
+                        {appHref ? (
+                          <Link
+                            href={appHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            type="body"
+                            color="secondary"
+                            maxLines={1}
+                            className="internal-app-env-link"
+                          >
+                            {appUrl}
+                          </Link>
+                        ) : (
+                          <Text type="body" color="secondary" maxLines={1}>
+                            {appUrl}
+                          </Text>
+                        )}
+                        <IconButton
+                          label="复制应用地址"
+                          tooltip="复制应用地址"
+                          icon={<Icon icon="copy" size="sm" />}
+                          variant="ghost"
+                          size="sm"
+                          className="internal-app-env-copy"
+                          onClick={() => copyBaseUrl(app.baseUrl)}
+                        />
+                      </div>
+                    )}
+                  </footer>
                 </article>
               );
             })}
@@ -301,10 +338,10 @@ export function InternalApps() {
         }
         description={
           confirmation?.type === "delete"
-            ? `将删除「${confirmation.app.name}」的接入配置、Scopes 与 CI/CD 流水线记录`
+            ? `将删除「${confirmation.app.name}」的接入配置、Scopes、凭证与关联会话`
             : confirmation?.app.status === "active"
-              ? `「${confirmation?.app.name ?? ""}」停用后将暂停统一点登录与配置发布`
-              : `「${confirmation?.app.name ?? ""}」启用后可继续通过 Auth Center 完成认证与配置同步`
+              ? `「${confirmation?.app.name ?? ""}」停用后，Traefik ForwardAuth 将立即拒绝该子应用的访问与 M2M 校验`
+              : `「${confirmation?.app.name ?? ""}」启用后将恢复统一认证与网关鉴权放行`
         }
         actionLabel={
           confirmation?.type === "delete"

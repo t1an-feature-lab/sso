@@ -1,490 +1,121 @@
 "use client";
 
-import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useId,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Avatar } from "@astryxdesign/core/Avatar";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Code } from "@astryxdesign/core/Code";
 import { CodeBlock } from "@astryxdesign/core/CodeBlock";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Divider } from "@astryxdesign/core/Divider";
 import { Drawer, DrawerHeader } from "@astryxdesign/core/Drawer";
+import { DropdownMenu, DropdownMenuDivider, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
-import { FieldStatus } from "@astryxdesign/core/FieldStatus";
-import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Selector } from "@astryxdesign/core/Selector";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
-import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
-import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { applicationIdenticon } from "@/common/application-identicon";
 import {
   buildAppTokenExample,
-  buildAuthorizeExample,
-  buildPermissionsJson,
+  buildGatewayHeadersExample,
   buildScopeCatalog,
-  getCatalogScopeByKey,
-  parsePermissionsJson,
   PLATFORM_SCOPE_PROVIDER_ID,
   SCOPE_IDENTITY_LABELS,
-  SCOPE_TEMPLATES,
   type CatalogScope,
   type InternalApp,
   type ScopeIdentity,
   type ScopeIdentityFilter,
   type ScopeProviderKind,
-  type ScopeTemplate,
 } from "@/common/internal-apps-mock";
 import { useAppToast } from "@/components/app-toast";
 import { ShieldIcon } from "@/components/internal-apps/icons";
+import {
+  ScopeEndpointsDrawer,
+  ScopeEndpointsInlineList,
+  type ScopeEndpointSheetData,
+} from "@/components/internal-apps/scope-endpoints-drawer";
 import {
   SecondaryVerticalNav,
   type SecondaryNavItem,
 } from "@/components/internal-apps/secondary-vertical-nav";
 import { useInternalAppsStore } from "@/components/internal-apps/use-internal-apps-store";
 
-function ScopeTemplatesDialog({
-  app,
-  isOpen,
-  onOpenChange,
-}: {
-  app: InternalApp;
-  isOpen: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const toast = useAppToast();
-  const { applyScopeGrants } = useInternalAppsStore();
-
-  const userSet = useMemo(() => new Set(app.permissions.user), [app.permissions.user]);
-  const appSet = useMemo(() => new Set(app.permissions.app), [app.permissions.app]);
-
-  function isTemplateApplied(template: ScopeTemplate): boolean {
-    const allUserGranted = template.scopes.user.every((key) => userSet.has(key));
-    const allAppGranted = template.scopes.app.every((key) => appSet.has(key));
-    return allUserGranted && allAppGranted;
-  }
-
-  function handleApplyTemplate(template: ScopeTemplate) {
-    applyScopeGrants(app.id, template.scopes, "merge");
-    toast({
-      body: `已开通「${template.name}」权限包`,
-      uniqueID: "internal-app-template-apply",
-    });
-    onOpenChange(false);
-  }
-
-  return (
-    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={640}>
-      <Layout
-        header={<DialogHeader title="能力场景模板" onOpenChange={onOpenChange} />}
-        content={
-          <LayoutContent>
-            <VStack gap={4}>
-              <Text type="supporting" color="secondary">
-                选择常见业务场景模板，一键补充开通对应的用户身份与应用身份权限
-              </Text>
-              <VStack gap={3}>
-                {SCOPE_TEMPLATES.map((template) => {
-                  const applied = isTemplateApplied(template);
-                  return (
-                    <Card key={template.id} padding={4}>
-                      <VStack gap={3}>
-                        <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
-                          <StackItem size="fill" style={{ minInlineSize: "min(100%, 240px)" }}>
-                            <VStack gap={1}>
-                              <HStack gap={2} vAlign="center" wrap="wrap">
-                                <Text type="label">{template.name}</Text>
-                                {applied && <Badge label="已全部开通" variant="success" />}
-                              </HStack>
-                              <Text type="supporting" color="secondary">
-                                {template.description}
-                              </Text>
-                            </VStack>
-                          </StackItem>
-                          <Button
-                            label={applied ? "已全部开通" : "一键开通"}
-                            variant={applied ? "secondary" : "primary"}
-                            size="sm"
-                            isDisabled={applied}
-                            onClick={() => handleApplyTemplate(template)}
-                          />
-                        </HStack>
-
-                        <VStack gap={2}>
-                          {template.scopes.user.length > 0 && (
-                            <HStack gap={1.5} vAlign="center" wrap="wrap">
-                              <Text type="supporting" color="secondary">
-                                用户身份：
-                              </Text>
-                              {template.scopes.user.map((key) => (
-                                <Code key={key}>{key}</Code>
-                              ))}
-                            </HStack>
-                          )}
-                          {template.scopes.app.length > 0 && (
-                            <HStack gap={1.5} vAlign="center" wrap="wrap">
-                              <Text type="supporting" color="secondary">
-                                应用身份：
-                              </Text>
-                              {template.scopes.app.map((key) => (
-                                <Code key={key}>{key}</Code>
-                              ))}
-                            </HStack>
-                          )}
-                        </VStack>
-                      </VStack>
-                    </Card>
-                  );
-                })}
-              </VStack>
-            </VStack>
-          </LayoutContent>
-        }
-        footer={
-          <LayoutFooter hasDivider>
-            <HStack gap={2} hAlign="end">
-              <Button label="关闭" onClick={() => onOpenChange(false)} />
-            </HStack>
-          </LayoutFooter>
-        }
-      />
-    </Dialog>
-  );
-}
-
-function ImportExportScopesDialog({
-  app,
-  activeIdentity,
-  isOpen,
-  onOpenChange,
-}: {
-  app: InternalApp;
-  activeIdentity: ScopeIdentity;
-  isOpen: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const toast = useAppToast();
-  const { applyScopeGrants } = useInternalAppsStore();
-
-  const [mode, setMode] = useState<"export" | "import">("export");
-  const [rawJson, setRawJson] = useState("");
-  const [replaceExisting, setReplaceExisting] = useState(false);
-
-  const exportedJson = buildPermissionsJson(app);
-  const parsed = useMemo(
-    () => (rawJson.trim() ? parsePermissionsJson(rawJson, activeIdentity) : null),
-    [rawJson, activeIdentity],
-  );
-  const canSubmitImport = Boolean(
-    parsed && parsed.ok && (parsed.user.length > 0 || parsed.app.length > 0),
-  );
-
-  function handleConfirmImport() {
-    if (!parsed || !parsed.ok) return;
-    applyScopeGrants(
-      app.id,
-      { user: parsed.user, app: parsed.app },
-      replaceExisting ? "replace" : "merge",
-    );
-    toast({
-      body: replaceExisting ? "已按导入清单覆盖权限配置" : "已按导入清单补充开通权限",
-      uniqueID: "internal-app-scopes-import",
-    });
-    onOpenChange(false);
-  }
-
-  return (
-    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={620}>
-      <Layout
-        header={<DialogHeader title="导入 / 导出权限配置" onOpenChange={onOpenChange} />}
-        content={
-          <LayoutContent>
-            <VStack gap={4}>
-              <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
-                <SegmentedControl
-                  label="选择操作模式"
-                  value={mode}
-                  onChange={(value) => setMode(value as "export" | "import")}
-                  size="sm"
-                >
-                  <SegmentedControlItem value="export" label="导出 JSON" />
-                  <SegmentedControlItem value="import" label="导入 JSON" />
-                </SegmentedControl>
-                {mode === "export" && (
-                  <Button
-                    label="填入导入框体验"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setRawJson(exportedJson);
-                      setMode("import");
-                    }}
-                  />
-                )}
-              </HStack>
-
-              {mode === "export" ? (
-                <VStack gap={3}>
-                  <Text type="supporting" color="secondary">
-                    导出当前应用已开通的双身份权限清单，可用于文档沉淀、脚本校验或跨应用复用
-                  </Text>
-                  <CodeBlock
-                    code={exportedJson}
-                    language="json"
-                    width="100%"
-                    hasCopyButton
-                    hasLanguageLabel
-                    size="sm"
-                  />
-                </VStack>
-              ) : (
-                <VStack gap={4}>
-                  <FormLayout>
-                    <TextArea
-                      label="权限 JSON"
-                      description="支持 { scopes: { user: [...], app: [...] } }、{ user, app } 或单个身份的权限标识数组"
-                      value={rawJson}
-                      onChange={setRawJson}
-                      placeholder={
-                        '{\n  "scopes": {\n    "user": ["openid", "profile", "base:record:read"],\n    "app": ["base:record:read", "base:sync"]\n  }\n}'
-                      }
-                      rows={8}
-                      hasSpellCheck={false}
-                      width="100%"
-                    />
-                    <Switch
-                      label="覆盖现有权限"
-                      description="开启后将替换为导入清单中的权限；关闭则保留已有权限并追加开通"
-                      value={replaceExisting}
-                      onChange={setReplaceExisting}
-                    />
-                  </FormLayout>
-
-                  {parsed && !parsed.ok && (
-                    <FieldStatus type="error" variant="detached" message={parsed.error} />
-                  )}
-
-                  {parsed && parsed.ok && (
-                    <VStack gap={3}>
-                      {parsed.ignored.length > 0 && (
-                        <Banner
-                          status="warning"
-                          title="部分权限未匹配已同步目录或不支持对应身份"
-                          description={`已自动忽略：${parsed.ignored.join("、")}`}
-                          collapsible={false}
-                        />
-                      )}
-                      <div className="internal-app-surface-box">
-                        <VStack gap={3}>
-                          <Text type="label">解析预览</Text>
-                          <VStack gap={1.5}>
-                            <Text type="supporting" color="secondary">
-                              用户身份（{parsed.user.length} 项）
-                            </Text>
-                            {parsed.user.length > 0 ? (
-                              <HStack gap={1.5} wrap="wrap">
-                                {parsed.user.map((key) => (
-                                  <Code key={key}>{key}</Code>
-                                ))}
-                              </HStack>
-                            ) : (
-                              <Text type="supporting" color="secondary">
-                                无匹配项
-                              </Text>
-                            )}
-                          </VStack>
-                          <Divider />
-                          <VStack gap={1.5}>
-                            <Text type="supporting" color="secondary">
-                              应用身份（{parsed.app.length} 项）
-                            </Text>
-                            {parsed.app.length > 0 ? (
-                              <HStack gap={1.5} wrap="wrap">
-                                {parsed.app.map((key) => (
-                                  <Code key={key}>{key}</Code>
-                                ))}
-                              </HStack>
-                            ) : (
-                              <Text type="supporting" color="secondary">
-                                无匹配项
-                              </Text>
-                            )}
-                          </VStack>
-                        </VStack>
-                      </div>
-                    </VStack>
-                  )}
-                </VStack>
-              )}
-            </VStack>
-          </LayoutContent>
-        }
-        footer={
-          <LayoutFooter hasDivider>
-            <HStack gap={2} hAlign="end">
-              <Button label={mode === "export" ? "关闭" : "取消"} onClick={() => onOpenChange(false)} />
-              {mode === "import" && (
-                <Button
-                  label="确认导入"
-                  variant="primary"
-                  isDisabled={!canSubmitImport}
-                  onClick={handleConfirmImport}
-                />
-              )}
-            </HStack>
-          </LayoutFooter>
-        }
-      />
-    </Dialog>
-  );
-}
+const subscribeNoop = () => () => {};
+const getClientOrigin = () => window.location.origin;
+const getServerOrigin = () => "https://auth.corp.internal.local";
 
 function ScopeExamplesDrawerContent({
   app,
-  initialIdentity,
+  initialMode,
   onClose,
 }: {
   app: InternalApp;
-  initialIdentity: ScopeIdentity;
+  initialMode: "m2m" | "headers";
   onClose: () => void;
 }) {
-  const [previewIdentity, setPreviewIdentity] = useState<ScopeIdentity>(initialIdentity);
+  const [previewMode, setPreviewMode] = useState<"m2m" | "headers">(initialMode);
+  const authOrigin = useSyncExternalStore(subscribeNoop, getClientOrigin, getServerOrigin);
 
-  const authorizeExample = buildAuthorizeExample(app);
-  const appTokenExample = buildAppTokenExample(app);
-
-  const grantedUserCatalog = useMemo(
-    () =>
-      app.permissions.user
-        .map((key) => getCatalogScopeByKey(key))
-        .filter((scope): scope is CatalogScope => Boolean(scope)),
-    [app.permissions.user],
-  );
-  const approvalAppCatalog = useMemo(
-    () =>
-      app.permissions.app
-        .map((key) => getCatalogScopeByKey(key))
-        .filter((scope): scope is CatalogScope => Boolean(scope?.requireApproval)),
-    [app.permissions.app],
-  );
+  const appTokenExample = buildAppTokenExample(app, authOrigin);
+  const gatewayHeadersExample = buildGatewayHeadersExample(app);
 
   return (
     <Layout
-      header={<DrawerHeader title="请求与授权示例" hasDivider onOpenChange={(open) => !open && onClose()} />}
+      header={<DrawerHeader title="调用与网关透传示例" hasDivider onOpenChange={(open) => !open && onClose()} />}
       content={
         <LayoutContent>
           <VStack gap={4}>
             <SegmentedControl
-              label="选择示例身份"
-              value={previewIdentity}
-              onChange={(value) => setPreviewIdentity(value as ScopeIdentity)}
+              label="选择示例类型"
+              value={previewMode}
+              onChange={(value) => setPreviewMode(value as "m2m" | "headers")}
               size="sm"
             >
-              <SegmentedControlItem value="user" label={SCOPE_IDENTITY_LABELS.user} />
-              <SegmentedControlItem value="app" label={SCOPE_IDENTITY_LABELS.app} />
+              <SegmentedControlItem value="m2m" label="M2M 调用示例" />
+              <SegmentedControlItem value="headers" label="网关透传请求头" />
             </SegmentedControl>
 
-            {previewIdentity === "user" ? (
-              <VStack gap={4}>
-                <VStack gap={2}>
-                  <Text type="label">用户授权请求示例</Text>
-                  <Text type="supporting" color="secondary">
-                    基于当前已开通的用户身份权限实时拼接 OAuth 授权请求参数
-                  </Text>
-                  <CodeBlock
-                    code={authorizeExample}
-                    language="plaintext"
-                    width="100%"
-                    hasCopyButton
-                    size="sm"
-                  />
-                </VStack>
-
-                <Divider />
-
-                <VStack gap={2}>
-                  <Text type="label">用户授权页预览</Text>
-                  <Text type="supporting" color="secondary">
-                    {app.name} 请求获取以下权限
-                  </Text>
-                  <VStack gap={2}>
-                    {grantedUserCatalog.map((scope) => (
-                      <HStack key={scope.key} gap={2} vAlign="start">
-                        <Icon icon="success" color="success" size="sm" />
-                        <StackItem size="fill" style={{ minInlineSize: 0 }}>
-                          <VStack gap={0.5}>
-                            <Text type="supporting" weight="medium">
-                              {scope.name}
-                            </Text>
-                            <Text type="supporting" color="secondary">
-                              {scope.description}
-                            </Text>
-                          </VStack>
-                        </StackItem>
-                      </HStack>
-                    ))}
-                  </VStack>
-                </VStack>
+            {previewMode === "m2m" ? (
+              <VStack gap={3}>
+                <Text type="label">客户端凭证换取令牌并调用目标服务</Text>
+                <Text type="supporting" color="secondary">
+                  服务间调用通过 client_credentials 换取短期令牌，经 Traefik 网关校验 Scope 后放行
+                </Text>
+                <CodeBlock
+                  code={appTokenExample}
+                  language="plaintext"
+                  width="100%"
+                  hasCopyButton
+                  size="sm"
+                />
               </VStack>
             ) : (
-              <VStack gap={4}>
-                <VStack gap={2}>
-                  <Text type="label">应用令牌请求示例</Text>
-                  <Text type="supporting" color="secondary">
-                    已开通的应用身份权限可通过客户端凭证换取访问令牌
-                  </Text>
-                  <CodeBlock
-                    code={appTokenExample}
-                    language="plaintext"
-                    width="100%"
-                    hasCopyButton
-                    size="sm"
-                  />
-                </VStack>
-
-                <Divider />
-
-                <VStack gap={2}>
-                  <Text type="label">安全审批提示</Text>
-                  <Text type="supporting" color="secondary">
-                    应用身份不经过用户授权确认页，开通后由应用凭证直接换取访问令牌
-                  </Text>
-                  {approvalAppCatalog.length === 0 ? (
-                    <Text type="supporting" color="secondary">
-                      当前已开通的应用身份权限均无需额外审批
-                    </Text>
-                  ) : (
-                    <VStack gap={2}>
-                      {approvalAppCatalog.map((scope) => (
-                        <HStack key={scope.key} gap={2} vAlign="start">
-                          <Icon icon="warning" color="warning" size="sm" />
-                          <StackItem size="fill" style={{ minInlineSize: 0 }}>
-                            <VStack gap={0.5}>
-                              <HStack gap={1.5} vAlign="center" wrap="wrap">
-                                <Code>{scope.key}</Code>
-                                <Text type="supporting" weight="medium">
-                                  {scope.name}
-                                </Text>
-                              </HStack>
-                              <Text type="supporting" color="secondary">
-                                {scope.description}
-                              </Text>
-                            </VStack>
-                          </StackItem>
-                        </HStack>
-                      ))}
-                    </VStack>
-                  )}
-                </VStack>
+              <VStack gap={3}>
+                <Text type="label">Traefik ForwardAuth 注入的可信身份头</Text>
+                <Text type="supporting" color="secondary">
+                  鉴权逻辑收敛在网关层，子应用直接读取由 Node 鉴权服务写入的内部请求头
+                </Text>
+                <CodeBlock
+                  code={gatewayHeadersExample}
+                  language="javascript"
+                  width="100%"
+                  hasCopyButton
+                  size="sm"
+                />
               </VStack>
             )}
           </VStack>
@@ -503,13 +134,13 @@ function ScopeExamplesDrawerContent({
 
 function ScopeExamplesDialog({
   app,
-  initialIdentity,
+  initialMode,
   sessionKey,
   isOpen,
   onOpenChange,
 }: {
   app: InternalApp;
-  initialIdentity: ScopeIdentity;
+  initialMode: "m2m" | "headers";
   sessionKey: number;
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -519,14 +150,14 @@ function ScopeExamplesDialog({
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       side="end"
-      label="请求与授权示例"
+      label="调用与网关透传示例"
       purpose="info"
       width="min(760px, 92vw)"
     >
       <ScopeExamplesDrawerContent
         key={sessionKey}
         app={app}
-        initialIdentity={initialIdentity}
+        initialMode={initialMode}
         onClose={() => onOpenChange(false)}
       />
     </Drawer>
@@ -544,8 +175,13 @@ function providerRank(providerId: string, currentAppId: string): number {
 
 function matchesScopeQuery(scope: CatalogScope, query: string): boolean {
   if (!query) return true;
-  return [scope.key, scope.name, scope.description, scope.providerName].some((field) =>
-    field.toLowerCase().includes(query),
+  const routeFields = (scope.routes ?? []).flatMap((route) => [
+    route.method,
+    route.path,
+    route.summary,
+  ]);
+  return [scope.key, scope.name, scope.description, scope.providerName, ...routeFields].some(
+    (field) => field.toLowerCase().includes(query),
   );
 }
 
@@ -556,10 +192,9 @@ type ScopeGroup<T> = {
   items: T[];
 };
 
-function groupByProvider<T extends { providerId: string; providerName: string; providerKind: ScopeProviderKind }>(
-  items: readonly T[],
-  currentAppId: string,
-): ScopeGroup<T>[] {
+function groupByProvider<
+  T extends { providerId: string; providerName: string; providerKind: ScopeProviderKind },
+>(items: readonly T[], currentAppId: string): ScopeGroup<T>[] {
   const buckets = new Map<string, ScopeGroup<T>>();
   for (const item of items) {
     const existing = buckets.get(item.providerId);
@@ -661,10 +296,12 @@ type GrantedScopeItem = {
 
 function GrantedScopeRow({
   item,
+  onInspectEndpoints,
   onGrant,
   onRequestRevoke,
 }: {
   item: GrantedScopeItem;
+  onInspectEndpoints?: () => void;
   onGrant: (identity: ScopeIdentity) => void;
   onRequestRevoke: (identity: ScopeIdentity) => void;
 }) {
@@ -672,18 +309,26 @@ function GrantedScopeRow({
   const supportsUser = scope ? scope.supportedIdentities.includes("user") : item.userGranted;
   const supportsApp = scope ? scope.supportedIdentities.includes("app") : item.appGranted;
   const userLocked = Boolean(scope?.isRequiredForUser);
+  const routeCount = scope?.routes?.length ?? 0;
+
+  const canGrantUser = supportsUser && !item.userGranted && !userLocked;
+  const canGrantApp = supportsApp && !item.appGranted;
+  const canRevokeUser = item.userGranted && !userLocked;
+  const canRevokeApp = item.appGranted;
+  const hasGrantActions = canGrantUser || canGrantApp;
+  const hasRevokeActions = canRevokeUser || canRevokeApp;
+  const hasMenuActions = hasGrantActions || hasRevokeActions;
 
   return (
     <div role="listitem" style={{ padding: "var(--spacing-4) var(--spacing-5)" }}>
-      <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
-        <StackItem size="fill" style={{ minInlineSize: "min(100%, 260px)" }}>
+      <HStack gap={4} vAlign="center" hAlign="between">
+        <StackItem size="fill" style={{ minInlineSize: 0 }}>
           <VStack gap={1}>
             <HStack gap={2} vAlign="center" wrap="wrap">
               {scope?.name && <Text type="label">{scope.name}</Text>}
               <Code>{item.key}</Code>
               {item.userGranted && <Badge label="用户身份" variant="info" />}
               {item.appGranted && <Badge label="应用身份" variant="purple" />}
-              {scope?.requireApproval && <Badge label="需审批" variant="warning" />}
               {userLocked && item.userGranted && <Badge label="默认开通" variant="neutral" />}
             </HStack>
             <Text type="supporting" color="secondary">
@@ -691,18 +336,50 @@ function GrantedScopeRow({
             </Text>
           </VStack>
         </StackItem>
-        <HStack gap={2} vAlign="center" wrap="wrap">
-          {supportsUser && !item.userGranted && !userLocked && (
-            <Button label="开通用户身份" size="sm" variant="secondary" onClick={() => onGrant("user")} />
+        <HStack gap={1.5} vAlign="center" style={{ flexShrink: 0 }}>
+          {routeCount > 0 && onInspectEndpoints && (
+            <Button
+              label={`查看接口（${routeCount}）`}
+              size="sm"
+              variant="ghost"
+              onClick={onInspectEndpoints}
+            />
           )}
-          {supportsApp && !item.appGranted && (
-            <Button label="开通应用身份" size="sm" variant="secondary" onClick={() => onGrant("app")} />
-          )}
-          {item.userGranted && !userLocked && (
-            <Button label="取消用户身份" size="sm" variant="ghost" onClick={() => onRequestRevoke("user")} />
-          )}
-          {item.appGranted && (
-            <Button label="取消应用身份" size="sm" variant="ghost" onClick={() => onRequestRevoke("app")} />
+          {hasMenuActions && (
+            <DropdownMenu
+              button={{
+                label: `${scope?.name ?? item.key} 的权限操作`,
+                icon: <Icon icon="moreHorizontal" />,
+                isIconOnly: true,
+                variant: "ghost",
+                size: "sm",
+              }}
+              hasChevron={false}
+              alignment="end"
+              menuWidth={148}
+            >
+              {canGrantUser && (
+                <DropdownMenuItem label="开通用户身份" onClick={() => onGrant("user")} />
+              )}
+              {canGrantApp && (
+                <DropdownMenuItem label="开通应用身份" onClick={() => onGrant("app")} />
+              )}
+              {hasGrantActions && hasRevokeActions && <DropdownMenuDivider />}
+              {canRevokeUser && (
+                <DropdownMenuItem
+                  label="取消用户身份"
+                  variant="destructive"
+                  onClick={() => onRequestRevoke("user")}
+                />
+              )}
+              {canRevokeApp && (
+                <DropdownMenuItem
+                  label="取消应用身份"
+                  variant="destructive"
+                  onClick={() => onRequestRevoke("app")}
+                />
+              )}
+            </DropdownMenu>
           )}
         </HStack>
       </HStack>
@@ -725,6 +402,7 @@ function PickerScopeRow({
   isSelected: boolean;
   onSelectChange: (checked: boolean) => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const isLocked = identity === "user" && Boolean(scope.isRequiredForUser);
   const otherIdentity = scope.supportedIdentities.find((item) => item !== identity);
   const otherIdentityHint = otherIdentity
@@ -732,40 +410,52 @@ function PickerScopeRow({
       ? `${SCOPE_IDENTITY_LABELS[otherIdentity]}已开通`
       : `也可开通${SCOPE_IDENTITY_LABELS[otherIdentity]}`
     : null;
+  const routes = scope.routes ?? [];
 
   return (
     <div role="listitem" style={{ padding: "var(--spacing-4) var(--spacing-5)" }}>
-      <HStack gap={3} vAlign="start">
-        <CheckboxInput
-          label={`选择 ${scope.name}`}
-          isLabelHidden
-          size="sm"
-          value={isGranted || isLocked || isSelected}
-          isDisabled={isGranted || isLocked}
-          disabledMessage={
-            isLocked ? "系统基础权限默认开通，不可取消" : isGranted ? "当前身份已开通" : undefined
-          }
-          onChange={onSelectChange}
-        />
-        <StackItem size="fill" style={{ minInlineSize: 0 }}>
-          <VStack gap={1}>
-            <HStack gap={2} vAlign="center" wrap="wrap">
-              <Text type="label">{scope.name}</Text>
-              <Code>{scope.key}</Code>
-              {isGranted && <Badge label="已开通" variant="success" />}
-              {scope.requireApproval && <Badge label="需审批" variant="warning" />}
-              {otherIdentityHint && (
-                <Text type="supporting" color="secondary">
-                  {otherIdentityHint}
-                </Text>
-              )}
-            </HStack>
-            <Text type="supporting" color="secondary">
-              {scope.description}
-            </Text>
-          </VStack>
-        </StackItem>
-      </HStack>
+      <VStack gap={3}>
+        <HStack gap={3} vAlign="start">
+          <CheckboxInput
+            label={`选择 ${scope.name}`}
+            isLabelHidden
+            size="sm"
+            value={isGranted || isLocked || isSelected}
+            isDisabled={isGranted || isLocked}
+            disabledMessage={
+              isLocked ? "系统基础权限默认开通，不可取消" : isGranted ? "当前身份已开通" : undefined
+            }
+            onChange={onSelectChange}
+          />
+          <StackItem size="fill" style={{ minInlineSize: 0 }}>
+            <VStack gap={1}>
+              <HStack gap={2} vAlign="center" wrap="wrap">
+                <Text type="label">{scope.name}</Text>
+                <Code>{scope.key}</Code>
+                {isGranted && <Badge label="已开通" variant="success" />}
+                {otherIdentityHint && (
+                  <Text type="supporting" color="secondary">
+                    {otherIdentityHint}
+                  </Text>
+                )}
+              </HStack>
+              <Text type="supporting" color="secondary">
+                {scope.description}
+              </Text>
+            </VStack>
+          </StackItem>
+          {routes.length > 0 && (
+            <Button
+              label={expanded ? "收起接口" : `查看接口（${routes.length}）`}
+              variant="ghost"
+              size="sm"
+              onClick={() => setExpanded((prev) => !prev)}
+            />
+          )}
+        </HStack>
+
+        {expanded && routes.length > 0 && <ScopeEndpointsInlineList routes={routes} />}
+      </VStack>
     </div>
   );
 }
@@ -798,6 +488,7 @@ function ScopeProviderBrowser({
   children: ReactNode;
 }) {
   const navPrefix = useId();
+
   return (
     <SecondaryVerticalNav
       ariaLabel={ariaLabel}
@@ -1177,10 +868,9 @@ export function InternalAppScopesTab({
   const [query, setQuery] = useState("");
   const [grantOpen, setGrantOpen] = useState(false);
   const [grantSession, setGrantSession] = useState(0);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
-  const [importExportOpen, setImportExportOpen] = useState(false);
   const [examplesOpen, setExamplesOpen] = useState(false);
   const [examplesSession, setExamplesSession] = useState(0);
+  const [inspectingScope, setInspectingScope] = useState<ScopeEndpointSheetData | null>(null);
   const [revoking, setRevoking] = useState<{ key: string; identity: ScopeIdentity } | null>(null);
 
   function openGrantDrawer() {
@@ -1237,7 +927,12 @@ export function InternalAppScopesTab({
       identityCount += 1;
 
       if (normalizedQuery) {
-        const haystack = [key, scope?.name, scope?.description, scope?.providerName]
+        const routeFields = (scope?.routes ?? []).flatMap((route) => [
+          route.method,
+          route.path,
+          route.summary,
+        ]);
+        const haystack = [key, scope?.name, scope?.description, scope?.providerName, ...routeFields]
           .filter((field): field is string => Boolean(field))
           .join(" ")
           .toLowerCase();
@@ -1306,20 +1001,14 @@ export function InternalAppScopesTab({
               已开通权限
             </Heading>
             <Text type="supporting" color="secondary">
-              权限目录由平台和各子应用同步，这里管理当前应用已开通的 scope
+              权限目录由平台和各子应用通过 CI/CD 同步，这里管理当前应用已开通的 scope
             </Text>
           </VStack>
         </StackItem>
+
         <HStack gap={2} vAlign="center" wrap="wrap">
           <Button label="开通权限" variant="primary" size="sm" onClick={openGrantDrawer} />
-          <Button label="能力模板" variant="secondary" size="sm" onClick={() => setTemplatesOpen(true)} />
-          <Button
-            label="导入 / 导出"
-            variant="secondary"
-            size="sm"
-            onClick={() => setImportExportOpen(true)}
-          />
-          <Button label="请求示例" variant="ghost" size="sm" onClick={openExamplesDrawer} />
+          <Button label="调用示例" variant="ghost" size="sm" onClick={openExamplesDrawer} />
         </HStack>
       </HStack>
 
@@ -1329,7 +1018,7 @@ export function InternalAppScopesTab({
         value={effectiveProvider}
         onChange={handleProviderChange}
         searchLabel="搜索已开通权限"
-        searchPlaceholder="搜索权限名称、标识或来源"
+        searchPlaceholder="搜索权限名称、标识、来源或接口路径"
         query={query}
         onQueryChange={setQuery}
         toolbarEnd={
@@ -1356,15 +1045,10 @@ export function InternalAppScopesTab({
                     ? "尚未开通权限"
                     : `尚未开通来自「${providerName}」的权限`
                 }
-                description="可开通本应用、其他子应用或平台同步的 scope"
+                description="可开通本应用、其他子应用或平台提供的 scope，开通后立即生效"
                 icon={<Icon icon={ShieldIcon} size="lg" />}
                 actions={
-                  <HStack gap={2}>
-                    <Button label="开通权限" variant="primary" onClick={openGrantDrawer} />
-                    {effectiveProvider === "all" && (
-                      <Button label="能力模板" onClick={() => setTemplatesOpen(true)} />
-                    )}
-                  </HStack>
+                  <Button label="开通权限" variant="primary" onClick={openGrantDrawer} />
                 }
               />
             ) : providerIdentityGrantedCount === 0 ? (
@@ -1408,6 +1092,20 @@ export function InternalAppScopesTab({
             renderItem={(item) => (
               <GrantedScopeRow
                 item={item}
+                onInspectEndpoints={
+                  item.scope
+                    ? () =>
+                        setInspectingScope({
+                          key: item.scope!.key,
+                          name: item.scope!.name,
+                          description: item.scope!.description,
+                          providerName: item.scope!.providerName,
+                          providerBaseUrl: item.scope!.providerBaseUrl,
+                          supportedIdentities: item.scope!.supportedIdentities,
+                          routes: item.scope!.routes ?? [],
+                        })
+                    : undefined
+                }
                 onGrant={(identity) => handleGrant(identity, [item.key])}
                 onRequestRevoke={(identity) => setRevoking({ key: item.key, identity })}
               />
@@ -1427,25 +1125,20 @@ export function InternalAppScopesTab({
         onGrant={handleGrant}
       />
 
-      {templatesOpen && (
-        <ScopeTemplatesDialog app={app} isOpen={templatesOpen} onOpenChange={setTemplatesOpen} />
-      )}
-
-      {importExportOpen && (
-        <ImportExportScopesDialog
-          app={app}
-          activeIdentity={dialogIdentity}
-          isOpen={importExportOpen}
-          onOpenChange={setImportExportOpen}
-        />
-      )}
-
       <ScopeExamplesDialog
         app={app}
-        initialIdentity={dialogIdentity}
+        initialMode={identityFilter === "app" ? "m2m" : "headers"}
         sessionKey={examplesSession}
         isOpen={examplesOpen}
         onOpenChange={setExamplesOpen}
+      />
+
+      <ScopeEndpointsDrawer
+        scope={inspectingScope}
+        isOpen={inspectingScope !== null}
+        onOpenChange={(open) => {
+          if (!open) setInspectingScope(null);
+        }}
       />
 
       <AlertDialog
@@ -1460,8 +1153,8 @@ export function InternalAppScopesTab({
         }
         description={
           revoking?.identity === "app"
-            ? "取消后，新签发的应用身份令牌将不再包含该权限"
-            : "取消后，新签发的用户身份令牌将不再包含该权限"
+            ? "取消后立即生效，新签发的应用身份令牌将不再包含该权限"
+            : "取消后立即生效，网关将拒绝携带该权限的用户态访问"
         }
         actionLabel="取消开通"
         cancelLabel="保留"

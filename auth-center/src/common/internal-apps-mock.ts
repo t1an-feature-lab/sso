@@ -1,15 +1,27 @@
 import type { StatusDotVariant } from "@astryxdesign/core/StatusDot";
 
 export type InternalAppStatus = "active" | "disabled";
-export type SsoAuthMode = "session_cookie" | "token_exchange" | "hybrid";
 export type ScopeIdentity = "user" | "app";
-export type EnvSyncStatus = "synced" | "pending" | "drifted" | "failed";
-export type ReleaseTrigger = "manual" | "gitops" | "webhook" | "rollback";
-
 export type ScopeProviderKind = "platform" | "app";
 export type ScopeIdentityFilter = "all" | ScopeIdentity;
+export type ScopeSyncStatus = "synced" | "failed" | "never";
+export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export type ScopeEndpoint = {
+  method: HttpMethod;
+  path: string;
+  summary: string;
+};
 
 export const PLATFORM_SCOPE_PROVIDER_ID = "platform";
+
+export type PublishedScope = {
+  key: string;
+  name: string;
+  description: string;
+  supportedIdentities: readonly ScopeIdentity[];
+  routes: ScopeEndpoint[];
+};
 
 export type CatalogScope = {
   key: string;
@@ -18,10 +30,40 @@ export type CatalogScope = {
   providerId: string;
   providerName: string;
   providerKind: ScopeProviderKind;
+  providerBaseUrl?: string;
   supportedIdentities: readonly ScopeIdentity[];
-  requireApproval?: boolean;
   isRequiredForUser?: boolean;
+  routes?: readonly ScopeEndpoint[];
 };
+
+export function formatEndpointRoute(endpoint: ScopeEndpoint): string {
+  return `${endpoint.method} ${endpoint.path}`;
+}
+
+export function normalizeScopeEndpoint(route: string | Partial<ScopeEndpoint>): ScopeEndpoint {
+  if (typeof route === "string") {
+    const trimmed = route.trim();
+    const match = /^(GET|POST|PUT|PATCH|DELETE)\s+(.+)$/i.exec(trimmed);
+    if (match) {
+      return {
+        method: match[1].toUpperCase() as HttpMethod,
+        path: match[2].trim(),
+        summary: "",
+      };
+    }
+    return { method: "GET", path: trimmed || "/", summary: "" };
+  }
+  const method = (route.method ?? "GET").toUpperCase();
+  const validMethod: HttpMethod =
+    method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE"
+      ? method
+      : "GET";
+  return {
+    method: validMethod,
+    path: route.path?.trim() || "/",
+    summary: route.summary?.trim() ?? "",
+  };
+}
 
 type PublishedScopeDef = Omit<CatalogScope, "providerId" | "providerName" | "providerKind">;
 
@@ -30,111 +72,100 @@ export type AppPermissionGrants = {
   app: string[];
 };
 
-export type ScopeTemplate = {
+export type ScopeSyncRecord = {
   id: string;
-  name: string;
-  description: string;
-  scopes: AppPermissionGrants;
-};
-
-export type AppDeploymentState = {
-  configVersion: string;
   commitHash: string;
-  syncStatus: EnvSyncStatus;
-  autoSync: boolean;
-  lastSyncedAt: string;
-  lastSyncedBy: string;
-  pendingChangesCount: number;
-};
-
-export type ReleaseStageStep = {
-  id: string;
-  label: string;
-  status: "done" | "failed" | "skipped";
-};
-
-export type CiCdReleaseRecord = {
-  id: string;
-  version: string;
-  trigger: ReleaseTrigger;
   status: "succeeded" | "failed";
-  operator: string;
-  commitHash: string;
+  manifestPath: string;
   summary: string;
+  addedCount: number;
+  updatedCount: number;
+  removedCount: number;
+  errorMessage?: string;
   createdAt: string;
-  durationSeconds: number;
 };
 
-export type CiCdCredential = {
+export type InternalAppClientSecret = {
+  id: string;
+  lastFour: string;
+  secretPreview: string;
+  createdBy: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+
+export type GitHubSyncCredential = {
   id: string;
   name: string;
-  type: "oidc_federation" | "deploy_token";
-  provider: "GitHub Actions" | "GitLab CI" | "Internal Runner";
+  type: "deploy_token" | "oidc_federation";
   subjectPattern?: string;
   tokenLastFour?: string;
   secretPreview?: string;
-  scopes: string[];
   lastUsedAt: string | null;
   expiresAt: string | null;
   createdAt: string;
 };
 
-export type CiCdWebhookConfig = {
-  enabled: boolean;
-  repoUrl: string;
-  configPath: string;
-  branchFilter: string;
-  webhookUrl: string;
-  signingSecret: string;
-  autoSync: boolean;
-  requireApproval: boolean;
-  lastDeliveryAt: string | null;
-  lastDeliveryStatus: "ok" | "error" | null;
+export type ActiveUserSession = {
+  id: string;
+  userId: string;
+  username: string;
+  loginAccount: string;
+  sessionMask: string;
+  clientInfo: string;
+  ip: string;
+  lastVisitedAt: string;
+  createdAt: string;
+  expiresAt: string;
+};
+
+export type ActiveAppToken = {
+  id: string;
+  tokenMask: string;
+  secretLastFour: string;
+  scopes: string[];
+  issuedAt: string;
+  expiresAt: string;
 };
 
 export type InternalApp = {
   id: string;
   appKey: string;
+  namespacePrefix: string;
   name: string;
   description: string;
-  ownerTeam?: string;
-  ownerName?: string;
   status: InternalAppStatus;
-  authMode: SsoAuthMode;
-  sessionMaxAgeMinutes: number;
-  autoProvisionUser: boolean;
-  requireMfaForAdmin: boolean;
-  trustedOrigins: string[];
   baseUrl: string;
-  callbackPath: string;
-  logoutWebhookUrl: string;
-  deployment: AppDeploymentState;
+  tokenTtlMinutes: number;
+  apiPathPrefix: string;
+  publicPaths: string[];
+  trustedOrigins: string[];
+  scopeManifestPath: string;
+  repoUrl: string;
+  branchFilter: string;
+  publishedScopes: PublishedScope[];
+  scopeSyncHistory: ScopeSyncRecord[];
   permissions: AppPermissionGrants;
-  cicd: {
-    webhook: CiCdWebhookConfig;
-    credentials: CiCdCredential[];
-    releases: CiCdReleaseRecord[];
-  };
+  clientSecrets: InternalAppClientSecret[];
+  syncCredentials: GitHubSyncCredential[];
+  activeSessions: ActiveUserSession[];
+  activeTokens: ActiveAppToken[];
   createdAt: string;
   updatedAt: string;
-};
-
-export const AUTH_MODE_LABELS: Record<SsoAuthMode, string> = {
-  session_cookie: "共享会话 Cookie",
-  token_exchange: "Token 交换",
-  hybrid: "混合模式",
-};
-
-export const SYNC_STATUS_META: Record<EnvSyncStatus, { label: string; dotVariant: StatusDotVariant }> = {
-  synced: { label: "已同步", dotVariant: "success" },
-  pending: { label: "待发布", dotVariant: "warning" },
-  drifted: { label: "配置漂移", dotVariant: "warning" },
-  failed: { label: "同步失败", dotVariant: "error" },
 };
 
 export const SCOPE_IDENTITY_LABELS: Record<ScopeIdentity, string> = {
   user: "用户身份",
   app: "应用身份",
+};
+
+export const SCOPE_SYNC_STATUS_META: Record<
+  ScopeSyncStatus,
+  { label: string; dotVariant: StatusDotVariant }
+> = {
+  synced: { label: "已同步", dotVariant: "success" },
+  failed: { label: "同步失败", dotVariant: "error" },
+  never: { label: "未同步", dotVariant: "neutral" },
 };
 
 const PLATFORM_PUBLISHED_SCOPES: readonly PublishedScopeDef[] = [
@@ -150,259 +181,156 @@ const PLATFORM_PUBLISHED_SCOPES: readonly PublishedScopeDef[] = [
     name: "基础资料",
     description: "读取用户名、头像与所属部门等基础资料",
     supportedIdentities: ["user"],
+    routes: [
+      { method: "GET", path: "/oauth/userinfo", summary: "获取当前登录用户标准 OIDC 资料" },
+      { method: "GET", path: "/api/users/:id/avatar", summary: "读取用户头像资源" },
+    ],
   },
   {
     key: "account",
     name: "登录账号",
     description: "读取绑定登录账号与手机号脱敏标识",
     supportedIdentities: ["user"],
+    routes: [
+      { method: "GET", path: "/oauth/userinfo", summary: "获取登录账号与脱敏手机号声明" },
+    ],
   },
   {
     key: "offline_access",
     name: "离线刷新令牌",
     description: "允许在用户离线时通过 Refresh Token 续期访问令牌",
     supportedIdentities: ["user"],
+    routes: [
+      { method: "POST", path: "/oauth/token", summary: "使用 refresh_token 换取新访问令牌" },
+    ],
   },
   {
     key: "contact:user.base:readonly",
     name: "读取成员基础信息",
     description: "获取企业成员姓名、工号、头像与在职状态",
     supportedIdentities: ["user", "app"],
+    routes: [
+      { method: "GET", path: "/api/directory/users", summary: "分页查询成员基础档案列表" },
+      { method: "GET", path: "/api/directory/users/:userId", summary: "获取单个成员基础信息" },
+      { method: "POST", path: "/api/directory/users/batch", summary: "按 ID 批量读取成员信息" },
+    ],
   },
   {
     key: "contact:department:readonly",
     name: "读取组织部门架构",
     description: "读取部门树结构、层级关系与部门负责人信息",
     supportedIdentities: ["user", "app"],
+    routes: [
+      { method: "GET", path: "/api/directory/departments", summary: "获取组织部门列表" },
+      { method: "GET", path: "/api/directory/departments/:deptId/members", summary: "查询部门下属成员" },
+    ],
   },
   {
     key: "contact:user.phone:readonly",
     name: "读取成员手机号",
     description: "读取企业成员完整手机号等敏感联系方式",
     supportedIdentities: ["user", "app"],
-    requireApproval: true,
+    routes: [
+      { method: "GET", path: "/api/directory/users/:userId/phone", summary: "读取指定成员明文手机号" },
+    ],
   },
 ];
-
-const APP_PROVIDER_FALLBACK_NAMES: Readonly<Record<string, string>> = {
-  base: "Base 多维表格",
-  "agent-builder": "Agent Builder",
-  "docs-hub": "内部知识库",
-  "analytics-studio": "数据指标平台",
-};
-
-const APP_PUBLISHED_SCOPES: Readonly<Record<string, readonly PublishedScopeDef[]>> = {
-  base: [
-    {
-      key: "base:record:read",
-      name: "读取多维表格记录",
-      description: "查看工作区中的多维表格数据表、视图与记录",
-      supportedIdentities: ["user", "app"],
-    },
-    {
-      key: "base:record:write",
-      name: "编辑多维表格记录",
-      description: "新增、修改或删除多维表格字段与数据行内容",
-      supportedIdentities: ["user", "app"],
-    },
-    {
-      key: "base:table:manage",
-      name: "管理数据表与视图结构",
-      description: "创建或删除数据表、调整字段定义与工作区权限策略",
-      supportedIdentities: ["user", "app"],
-      requireApproval: true,
-    },
-    {
-      key: "base:export",
-      name: "批量导出表格数据",
-      description: "导出完整表格为 CSV 或 JSON 归档文件",
-      supportedIdentities: ["user", "app"],
-      requireApproval: true,
-    },
-    {
-      key: "base:sync",
-      name: "后台全量事件同步",
-      description: "允许应用服务端定时拉取并同步全量表格变更事件",
-      supportedIdentities: ["app"],
-      requireApproval: true,
-    },
-  ],
-  "docs-hub": [
-    {
-      key: "docs:doc:read",
-      name: "阅读知识空间与文档",
-      description: "阅读全员公开文档与所属团队空间内容",
-      supportedIdentities: ["user", "app"],
-    },
-    {
-      key: "docs:doc:write",
-      name: "新建与编辑文档内容",
-      description: "新建页面、维护版本目录与提交评论",
-      supportedIdentities: ["user", "app"],
-    },
-    {
-      key: "docs:space:manage",
-      name: "管理知识空间与协作成员",
-      description: "调整知识空间可见性、外部分享策略与归档配置",
-      supportedIdentities: ["user"],
-      requireApproval: true,
-    },
-  ],
-  "agent-builder": [
-    {
-      key: "agent:config:read",
-      name: "读取智能体编排配置",
-      description: "查看工作区下的智能体编排图谱、工具集与运行记录",
-      supportedIdentities: ["user", "app"],
-    },
-    {
-      key: "agent:run",
-      name: "触发智能体对话与执行",
-      description: "在工作区中发起智能体对话与异步执行任务",
-      supportedIdentities: ["user", "app"],
-    },
-    {
-      key: "sandbox:exec",
-      name: "沙箱容器脚本执行",
-      description: "允许智能体在隔离容器内运行脚本与终端命令",
-      supportedIdentities: ["user", "app"],
-      requireApproval: true,
-    },
-    {
-      key: "model:credential:manage",
-      name: "管理模型路由与上游凭据",
-      description: "配置模型路由策略、调用配额与上游服务 API 密钥",
-      supportedIdentities: ["user"],
-      requireApproval: true,
-    },
-  ],
-  "analytics-studio": [
-    {
-      key: "metrics:dashboard:read",
-      name: "查询经营指标看板",
-      description: "访问脱敏后的业务聚合指标与趋势分析看板",
-      supportedIdentities: ["user", "app"],
-    },
-    {
-      key: "warehouse:sql:query",
-      name: "执行明文数仓 SQL 查询",
-      description: "执行自定义数仓查询并读取明细数据表字段",
-      supportedIdentities: ["user", "app"],
-      requireApproval: true,
-    },
-  ],
-};
-
-export function buildScopeCatalog(
-  apps: readonly Pick<InternalApp, "id" | "name">[],
-): CatalogScope[] {
-  const catalog: CatalogScope[] = PLATFORM_PUBLISHED_SCOPES.map((scope) => ({
-    ...scope,
-    providerId: PLATFORM_SCOPE_PROVIDER_ID,
-    providerName: "平台",
-    providerKind: "platform",
-  }));
-  const seen = new Set<string>();
-
-  function appendApp(appId: string, providerName: string) {
-    const scopes = APP_PUBLISHED_SCOPES[appId];
-    if (!scopes || seen.has(appId)) return;
-    seen.add(appId);
-    for (const scope of scopes) {
-      catalog.push({
-        ...scope,
-        providerId: appId,
-        providerName,
-        providerKind: "app",
-      });
-    }
-  }
-
-  for (const app of apps) {
-    appendApp(app.id, app.name);
-  }
-  if (apps.length === 0) {
-    for (const appId of Object.keys(APP_PUBLISHED_SCOPES)) {
-      appendApp(appId, APP_PROVIDER_FALLBACK_NAMES[appId] ?? appId);
-    }
-  }
-  return catalog;
-}
-
-const CATALOG_SCOPE_MAP = new Map(buildScopeCatalog([]).map((item) => [item.key, item]));
-
-export const SCOPE_TEMPLATES: readonly ScopeTemplate[] = [
-  {
-    id: "sso-basic",
-    name: "统一登录基础包",
-    description: "满足内部子应用接入统一登录并展示个人基础资料与账号标识",
-    scopes: {
-      user: ["openid", "profile", "account"],
-      app: [],
-    },
-  },
-  {
-    id: "base-automation",
-    name: "多维表格自动化助手",
-    description: "支持用户态表格协作及服务端定时读写同步多维表格数据",
-    scopes: {
-      user: ["openid", "profile", "base:record:read", "base:record:write"],
-      app: ["base:record:read", "base:record:write", "base:sync"],
-    },
-  },
-  {
-    id: "docs-collab",
-    name: "知识库协作与检索",
-    description: "覆盖文档协同编辑与后台知识检索索引构建所需的通讯录及文档权限",
-    scopes: {
-      user: ["openid", "profile", "contact:user.base:readonly", "docs:doc:read", "docs:doc:write"],
-      app: ["contact:user.base:readonly", "docs:doc:read"],
-    },
-  },
-  {
-    id: "ai-agent-runner",
-    name: "智能体编排与执行",
-    description: "支持工作台发起智能体对话、沙箱命令执行以及读取多维表格上下文",
-    scopes: {
-      user: ["openid", "profile", "agent:config:read", "agent:run"],
-      app: ["agent:config:read", "agent:run", "sandbox:exec", "base:record:read"],
-    },
-  },
-];
-
-export const TRIGGER_LABELS: Record<ReleaseTrigger, string> = {
-  manual: "手动发布",
-  gitops: "GitOps 同步",
-  webhook: "Webhook 触发",
-  rollback: "版本回滚",
-};
 
 export const INITIAL_INTERNAL_APPS: InternalApp[] = [
   {
     id: "base",
     appKey: "internal.base",
+    namespacePrefix: "base",
     name: "Base 多维表格",
-    description: "企业多维表格与协作数据工作台，通过统一会话校验与细粒度数据权限接入 Auth Center",
-    ownerTeam: "协作效率组",
-    ownerName: "林致远",
+    description: "企业多维表格与协作数据工作台，通过 Traefik ForwardAuth 与统一会话接入认证中心",
     status: "active",
-    authMode: "hybrid",
-    sessionMaxAgeMinutes: 480,
-    autoProvisionUser: true,
-    requireMfaForAdmin: true,
-    trustedOrigins: ["https://base.internal.local"],
-    baseUrl: "https://base.internal.local",
-    callbackPath: "/api/auth/sso/callback",
-    logoutWebhookUrl: "https://base.internal.local/api/auth/sso/logout",
-    deployment: {
-      configVersion: "v2.4.1",
-      commitHash: "9f3c2a1",
-      syncStatus: "pending",
-      autoSync: true,
-      lastSyncedAt: "2026-12-03T14:30:00+08:00",
-      lastSyncedBy: "林致远",
-      pendingChangesCount: 2,
-    },
+    baseUrl: "https://base.corp.internal.local",
+    tokenTtlMinutes: 15,
+    apiPathPrefix: "/api",
+    publicPaths: ["/health", "/favicon.ico"],
+    trustedOrigins: ["https://base.corp.internal.local"],
+    scopeManifestPath: ".auth-center/scopes.json",
+    repoUrl: "https://github.com/org/base",
+    branchFilter: "main",
+    publishedScopes: [
+      {
+        key: "base:record:read",
+        name: "读取多维表格记录",
+        description: "查看工作区中的多维表格数据表、视图与记录",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "GET", path: "/api/bases/:baseId/tables", summary: "列出多维表格下的全部数据表" },
+          { method: "GET", path: "/api/bases/:baseId/tables/:tableId/records", summary: "分页查询数据表记录" },
+          { method: "GET", path: "/api/bases/:baseId/tables/:tableId/records/:recordId", summary: "读取单条记录详情" },
+          { method: "POST", path: "/api/bases/:baseId/tables/:tableId/records/search", summary: "按条件检索数据表记录" },
+        ],
+      },
+      {
+        key: "base:record:write",
+        name: "编辑多维表格记录",
+        description: "新增、修改或删除多维表格字段与数据行内容",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "POST", path: "/api/bases/:baseId/tables/:tableId/records", summary: "新增单条或多条表格记录" },
+          { method: "PATCH", path: "/api/bases/:baseId/tables/:tableId/records/:recordId", summary: "更新指定记录字段值" },
+          { method: "DELETE", path: "/api/bases/:baseId/tables/:tableId/records/:recordId", summary: "删除指定记录" },
+        ],
+      },
+      {
+        key: "base:table:manage",
+        name: "管理数据表与视图结构",
+        description: "创建或删除数据表、调整字段定义与工作区策略",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "POST", path: "/api/bases/:baseId/tables", summary: "新建数据表与初始字段" },
+          { method: "PATCH", path: "/api/bases/:baseId/tables/:tableId/fields/*", summary: "调整字段类型与配置" },
+          { method: "DELETE", path: "/api/bases/:baseId/tables/:tableId", summary: "删除数据表" },
+        ],
+      },
+      {
+        key: "base:export",
+        name: "批量导出表格数据",
+        description: "导出完整表格为 CSV 或 JSON 归档文件",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "POST", path: "/api/bases/:baseId/export", summary: "创建异步表格导出任务" },
+          { method: "GET", path: "/api/bases/:baseId/export/:jobId", summary: "查询导出进度与下载地址" },
+        ],
+      },
+      {
+        key: "base:sync",
+        name: "后台全量事件同步",
+        description: "允许应用服务端定时拉取并同步全量表格变更事件",
+        supportedIdentities: ["app"],
+        routes: [
+          { method: "GET", path: "/api/events/sync", summary: "增量拉取表格变更事件游标" },
+        ],
+      },
+    ],
+    scopeSyncHistory: [
+      {
+        id: "sync-base-1",
+        commitHash: "9f3c2a1",
+        status: "succeeded",
+        manifestPath: ".auth-center/scopes.json",
+        summary: "同步 5 项 Scope 及网关路由映射",
+        addedCount: 1,
+        updatedCount: 2,
+        removedCount: 0,
+        createdAt: "2026-12-03T14:30:00+08:00",
+      },
+      {
+        id: "sync-base-2",
+        commitHash: "7b81e04",
+        status: "succeeded",
+        manifestPath: ".auth-center/scopes.json",
+        summary: "新增 base:export 路由匹配规则",
+        addedCount: 1,
+        updatedCount: 0,
+        removedCount: 0,
+        createdAt: "2026-12-01T18:20:00+08:00",
+      },
+    ],
     permissions: {
       user: [
         "openid",
@@ -419,191 +347,278 @@ export const INITIAL_INTERNAL_APPS: InternalApp[] = [
         "base:sync",
       ],
     },
-    cicd: {
-      webhook: {
-        enabled: true,
-        repoUrl: "https://git.internal.local/platform/base",
-        configPath: "deploy/auth-center.yaml",
-        branchFilter: "main",
-        webhookUrl: "https://auth.internal.local/api/internal-apps/base/cicd/webhook",
-        signingSecret: "whsec_base_9d2f81c4a0e75b3d",
-        autoSync: true,
-        requireApproval: true,
-        lastDeliveryAt: "2026-12-03T10:15:02+08:00",
-        lastDeliveryStatus: "ok",
+    clientSecrets: [
+      {
+        id: "sec-base-1",
+        lastFour: "9e2c",
+        secretPreview: "ac_sec_base_84f2c90e1a7b9e2c",
+        createdBy: "admin",
+        createdAt: "2026-11-10T09:15:00+08:00",
+        lastUsedAt: "2026-12-07T10:42:00+08:00",
       },
-      credentials: [
-        {
-          id: "cred-base-gh",
-          name: "Base GitHub Release Runner",
-          type: "oidc_federation",
-          provider: "GitHub Actions",
-          subjectPattern: "repo:internal/base:ref:refs/heads/main",
-          scopes: ["config:write", "scopes:sync", "release:publish"],
-          lastUsedAt: "2026-12-03T14:29:10+08:00",
-          expiresAt: null,
-          createdAt: "2026-11-12T09:00:00+08:00",
-        },
-        {
-          id: "cred-base-token",
-          name: "Base Sync CLI",
-          type: "deploy_token",
-          provider: "Internal Runner",
-          tokenLastFour: "8f2a",
-          secretPreview: "ac_live_base_49d1e8c7a3b08f2a",
-          scopes: ["config:write", "scopes:sync"],
-          lastUsedAt: "2026-12-02T16:40:00+08:00",
-          expiresAt: "2027-06-01T00:00:00+08:00",
-          createdAt: "2026-11-18T11:30:00+08:00",
-        },
-      ],
-      releases: [
-        {
-          id: "rel-base-1",
-          version: "v2.4.1",
-          trigger: "manual",
-          status: "succeeded",
-          operator: "林致远",
-          commitHash: "9f3c2a1",
-          summary: "同步 base:export 审批策略并更新回调地址",
-          createdAt: "2026-12-03T14:30:00+08:00",
-          durationSeconds: 18,
-        },
-        {
-          id: "rel-base-2",
-          version: "v2.4.1",
-          trigger: "gitops",
-          status: "succeeded",
-          operator: "GitHub Actions",
-          commitHash: "9f3c2a1",
-          summary: "通过 deploy/auth-center.yaml 自动同步接入配置",
-          createdAt: "2026-12-03T10:15:00+08:00",
-          durationSeconds: 12,
-        },
-        {
-          id: "rel-base-3",
-          version: "v2.4.0",
-          trigger: "manual",
-          status: "succeeded",
-          operator: "admin",
-          commitHash: "7b81e04",
-          summary: "开启管理员 MFA 校验并下发最新会话配置",
-          createdAt: "2026-12-01T18:20:00+08:00",
-          durationSeconds: 24,
-        },
-      ],
-    },
+    ],
+    syncCredentials: [
+      {
+        id: "cred-base-gh-oidc",
+        name: "Base GitHub Actions OIDC",
+        type: "oidc_federation",
+        subjectPattern: "repo:org/base:ref:refs/heads/main",
+        lastUsedAt: "2026-12-03T14:29:10+08:00",
+        expiresAt: null,
+        createdAt: "2026-11-12T09:00:00+08:00",
+      },
+      {
+        id: "cred-base-token",
+        name: "Base CI Deploy Token",
+        type: "deploy_token",
+        tokenLastFour: "8f2a",
+        secretPreview: "ac_sync_base_49d1e8c7a3b08f2a",
+        lastUsedAt: "2026-12-02T16:40:00+08:00",
+        expiresAt: "2027-06-01T00:00:00+08:00",
+        createdAt: "2026-11-18T11:30:00+08:00",
+      },
+    ],
+    activeSessions: [
+      {
+        id: "sess-base-1",
+        userId: "u-linzhiyuan",
+        username: "林致远",
+        loginAccount: "linzhiyuan",
+        sessionMask: "sid_9a4e•••f210",
+        clientInfo: "Chrome 131 · macOS",
+        ip: "10.24.8.15",
+        lastVisitedAt: "2026-12-07T10:55:00+08:00",
+        createdAt: "2026-12-07T08:40:00+08:00",
+        expiresAt: "2026-12-08T08:40:00+08:00",
+      },
+      {
+        id: "sess-base-2",
+        userId: "u-chensiyu",
+        username: "陈思羽",
+        loginAccount: "chensiyu",
+        sessionMask: "sid_3b8d•••11c4",
+        clientInfo: "Safari 18 · macOS",
+        ip: "10.24.11.42",
+        lastVisitedAt: "2026-12-07T10:31:00+08:00",
+        createdAt: "2026-12-07T09:10:00+08:00",
+        expiresAt: "2026-12-08T09:10:00+08:00",
+      },
+      {
+        id: "sess-base-3",
+        userId: "u-zhouyanqing",
+        username: "周晏清",
+        loginAccount: "zhouyanqing",
+        sessionMask: "sid_7e12•••90a8",
+        clientInfo: "Edge 131 · Windows",
+        ip: "10.24.6.89",
+        lastVisitedAt: "2026-12-07T09:50:00+08:00",
+        createdAt: "2026-12-07T09:02:00+08:00",
+        expiresAt: "2026-12-08T09:02:00+08:00",
+      },
+    ],
+    activeTokens: [
+      {
+        id: "tok-base-1",
+        tokenMask: "m2m_81af•••c902",
+        secretLastFour: "9e2c",
+        scopes: ["contact:user.base:readonly", "base:record:read", "base:sync"],
+        issuedAt: "2026-12-07T10:50:00+08:00",
+        expiresAt: "2026-12-07T11:05:00+08:00",
+      },
+      {
+        id: "tok-base-2",
+        tokenMask: "m2m_4c90•••7e31",
+        secretLastFour: "9e2c",
+        scopes: ["base:record:read", "base:record:write"],
+        issuedAt: "2026-12-07T10:54:00+08:00",
+        expiresAt: "2026-12-07T11:09:00+08:00",
+      },
+    ],
     createdAt: "2026-11-10T09:00:00+08:00",
     updatedAt: "2026-12-03T14:30:00+08:00",
   },
   {
     id: "agent-builder",
     appKey: "internal.agent-builder",
+    namespacePrefix: "agent",
     name: "Agent Builder",
-    description: "内部智能体编排与沙箱运行平台，支持运行时 Token 交换与沙箱执行权限控制",
-    ownerTeam: "AI 平台组",
-    ownerName: "陈思羽",
+    description: "内部智能体编排与沙箱运行平台，支持 M2M 服务互调与容器内网关鉴权",
     status: "active",
-    authMode: "token_exchange",
-    sessionMaxAgeMinutes: 240,
-    autoProvisionUser: true,
-    requireMfaForAdmin: true,
-    trustedOrigins: ["https://agent.internal.local"],
-    baseUrl: "https://agent.internal.local",
-    callbackPath: "/api/auth/callback",
-    logoutWebhookUrl: "https://agent.internal.local/api/auth/logout-hook",
-    deployment: {
-      configVersion: "v1.8.0",
-      commitHash: "4c19d7e",
-      syncStatus: "synced",
-      autoSync: true,
-      lastSyncedAt: "2026-12-03T11:45:00+08:00",
-      lastSyncedBy: "GitLab Runner",
-      pendingChangesCount: 0,
-    },
+    baseUrl: "https://agent.corp.internal.local",
+    tokenTtlMinutes: 10,
+    apiPathPrefix: "/api",
+    publicPaths: ["/health"],
+    trustedOrigins: ["https://agent.corp.internal.local"],
+    scopeManifestPath: "scopes.json",
+    repoUrl: "https://github.com/org/agent-builder",
+    branchFilter: "release/*",
+    publishedScopes: [
+      {
+        key: "agent:config:read",
+        name: "读取智能体编排配置",
+        description: "查看工作区下的智能体编排图谱、工具集与运行记录",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "GET", path: "/api/configs/*", summary: "获取智能体工作流与提示词配置" },
+          { method: "GET", path: "/api/runs/*", summary: "查询运行历史与执行日志" },
+        ],
+      },
+      {
+        key: "agent:run",
+        name: "触发智能体对话与执行",
+        description: "在工作区中发起智能体对话与异步执行任务",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "POST", path: "/api/runs", summary: "创建异步智能体执行任务" },
+          { method: "POST", path: "/api/chat/*", summary: "发起实时对话流请求" },
+        ],
+      },
+      {
+        key: "agent:sandbox:exec",
+        name: "沙箱容器脚本执行",
+        description: "允许智能体在隔离容器内运行脚本与终端命令",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "POST", path: "/api/sandbox/exec", summary: "在隔离容器中执行命令" },
+        ],
+      },
+      {
+        key: "agent:model:manage",
+        name: "管理模型路由与上游凭据",
+        description: "配置模型路由策略、调用配额与上游服务 API 密钥",
+        supportedIdentities: ["user"],
+        routes: [
+          { method: "PUT", path: "/api/models/*", summary: "更新模型路由与配额配置" },
+          { method: "DELETE", path: "/api/models/*", summary: "移除已配置的模型渠道" },
+        ],
+      },
+    ],
+    scopeSyncHistory: [
+      {
+        id: "sync-agent-1",
+        commitHash: "4c19d7e",
+        status: "succeeded",
+        manifestPath: "scopes.json",
+        summary: "同步 4 项 Scope 与沙箱执行路由",
+        addedCount: 1,
+        updatedCount: 1,
+        removedCount: 0,
+        createdAt: "2026-12-03T11:45:00+08:00",
+      },
+    ],
     permissions: {
       user: ["openid", "profile", "agent:config:read", "agent:run", "base:record:read"],
-      app: ["agent:config:read", "agent:run", "sandbox:exec", "base:record:read"],
+      app: ["agent:config:read", "agent:run", "agent:sandbox:exec", "base:record:read"],
     },
-    cicd: {
-      webhook: {
-        enabled: true,
-        repoUrl: "https://git.internal.local/ai/agent-builder",
-        configPath: ".auth-center/app.yaml",
-        branchFilter: "release/*",
-        webhookUrl: "https://auth.internal.local/api/internal-apps/agent-builder/cicd/webhook",
-        signingSecret: "whsec_agent_6b12f90e44c2d198",
-        autoSync: true,
-        requireApproval: true,
-        lastDeliveryAt: "2026-12-03T11:45:03+08:00",
-        lastDeliveryStatus: "ok",
+    clientSecrets: [
+      {
+        id: "sec-agent-1",
+        lastFour: "3a71",
+        secretPreview: "ac_sec_agent_109d4c2a8b5f3a71",
+        createdBy: "陈思羽",
+        createdAt: "2026-11-14T10:40:00+08:00",
+        lastUsedAt: "2026-12-07T10:52:00+08:00",
       },
-      credentials: [
-        {
-          id: "cred-agent-gitlab",
-          name: "GitLab Deploy Pipeline",
-          type: "oidc_federation",
-          provider: "GitLab CI",
-          subjectPattern: "project_path:ai/agent-builder:ref_type:branch:ref:main",
-          scopes: ["config:write", "scopes:sync", "release:publish"],
-          lastUsedAt: "2026-12-03T11:44:50+08:00",
-          expiresAt: null,
-          createdAt: "2026-11-15T14:20:00+08:00",
-        },
-      ],
-      releases: [
-        {
-          id: "rel-agent-1",
-          version: "v1.8.0",
-          trigger: "webhook",
-          status: "succeeded",
-          operator: "GitLab Runner",
-          commitHash: "4c19d7e",
-          summary: "新增 sandbox:exec 审批开关并缩短 Token 交换有效期",
-          createdAt: "2026-12-03T11:45:00+08:00",
-          durationSeconds: 15,
-        },
-        {
-          id: "rel-agent-2",
-          version: "v1.7.3",
-          trigger: "manual",
-          status: "succeeded",
-          operator: "admin",
-          commitHash: "2a90b11",
-          summary: "同步可信来源与单点登出通知地址",
-          createdAt: "2026-12-02T19:00:00+08:00",
-          durationSeconds: 21,
-        },
-      ],
-    },
+    ],
+    syncCredentials: [
+      {
+        id: "cred-agent-gh",
+        name: "Agent Builder GitHub Deploy Token",
+        type: "deploy_token",
+        tokenLastFour: "5d91",
+        secretPreview: "ac_sync_agent_6b12f90e44c25d91",
+        lastUsedAt: "2026-12-03T11:44:50+08:00",
+        expiresAt: "2027-06-01T00:00:00+08:00",
+        createdAt: "2026-11-15T14:20:00+08:00",
+      },
+    ],
+    activeSessions: [
+      {
+        id: "sess-agent-1",
+        userId: "u-chensiyu",
+        username: "陈思羽",
+        loginAccount: "chensiyu",
+        sessionMask: "sid_3b8d•••11c4",
+        clientInfo: "Safari 18 · macOS",
+        ip: "10.24.11.42",
+        lastVisitedAt: "2026-12-07T10:48:00+08:00",
+        createdAt: "2026-12-07T09:10:00+08:00",
+        expiresAt: "2026-12-08T09:10:00+08:00",
+      },
+    ],
+    activeTokens: [
+      {
+        id: "tok-agent-1",
+        tokenMask: "m2m_19f0•••ab42",
+        secretLastFour: "3a71",
+        scopes: ["agent:config:read", "agent:run", "base:record:read"],
+        issuedAt: "2026-12-07T10:52:00+08:00",
+        expiresAt: "2026-12-07T11:02:00+08:00",
+      },
+    ],
     createdAt: "2026-11-14T10:30:00+08:00",
     updatedAt: "2026-12-03T11:45:00+08:00",
   },
   {
     id: "docs-hub",
     appKey: "internal.docs-hub",
+    namespacePrefix: "docs",
     name: "内部知识库",
-    description: "研发规范、架构设计文档与全员公告中心，基于共享会话 Cookie 实现免密单点登录",
-    ownerTeam: "工程效能组",
-    ownerName: "周晏清",
+    description: "研发规范、架构设计文档与全员公告中心，基于共享二级域 Cookie 实现无感单点登录",
     status: "active",
-    authMode: "session_cookie",
-    sessionMaxAgeMinutes: 720,
-    autoProvisionUser: true,
-    requireMfaForAdmin: false,
-    trustedOrigins: ["https://docs.internal.local"],
-    baseUrl: "https://docs.internal.local",
-    callbackPath: "/sso/callback",
-    logoutWebhookUrl: "https://docs.internal.local/sso/logout",
-    deployment: {
-      configVersion: "v3.1.2",
-      commitHash: "1e56f90",
-      syncStatus: "synced",
-      autoSync: true,
-      lastSyncedAt: "2026-11-29T18:00:00+08:00",
-      lastSyncedBy: "周晏清",
-      pendingChangesCount: 0,
-    },
+    baseUrl: "https://docs.corp.internal.local",
+    tokenTtlMinutes: 30,
+    apiPathPrefix: "/api",
+    publicPaths: ["/health", "/robots.txt"],
+    trustedOrigins: ["https://docs.corp.internal.local"],
+    scopeManifestPath: "scopes.json",
+    repoUrl: "https://github.com/org/docs-hub",
+    branchFilter: "main",
+    publishedScopes: [
+      {
+        key: "docs:doc:read",
+        name: "阅读知识空间与文档",
+        description: "阅读全员公开文档与所属团队空间内容",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "GET", path: "/api/spaces/*", summary: "获取知识空间目录树" },
+          { method: "GET", path: "/api/pages/*", summary: "读取文档正文与元数据" },
+        ],
+      },
+      {
+        key: "docs:doc:write",
+        name: "新建与编辑文档内容",
+        description: "新建页面、维护版本目录与提交评论",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "POST", path: "/api/pages", summary: "新建知识库文档" },
+          { method: "PUT", path: "/api/pages/*", summary: "更新文档正文或目录位置" },
+        ],
+      },
+      {
+        key: "docs:space:manage",
+        name: "管理知识空间与协作成员",
+        description: "调整知识空间可见性、外部分享策略与归档配置",
+        supportedIdentities: ["user"],
+        routes: [
+          { method: "PATCH", path: "/api/spaces/*", summary: "修改知识空间可见性与分享策略" },
+          { method: "DELETE", path: "/api/spaces/*", summary: "归档或删除知识空间" },
+        ],
+      },
+    ],
+    scopeSyncHistory: [
+      {
+        id: "sync-docs-1",
+        commitHash: "1e56f90",
+        status: "succeeded",
+        manifestPath: "scopes.json",
+        summary: "同步 3 项文档权限与网关路由规则",
+        addedCount: 0,
+        updatedCount: 3,
+        removedCount: 0,
+        createdAt: "2026-11-29T18:00:00+08:00",
+      },
+    ],
     permissions: {
       user: [
         "openid",
@@ -614,143 +629,148 @@ export const INITIAL_INTERNAL_APPS: InternalApp[] = [
       ],
       app: ["contact:user.base:readonly", "docs:doc:read"],
     },
-    cicd: {
-      webhook: {
-        enabled: true,
-        repoUrl: "https://git.internal.local/infra/docs-hub",
-        configPath: "auth-center.yaml",
-        branchFilter: "main",
-        webhookUrl: "https://auth.internal.local/api/internal-apps/docs-hub/cicd/webhook",
-        signingSecret: "whsec_docs_11aa84c392b0fe71",
-        autoSync: true,
-        requireApproval: false,
-        lastDeliveryAt: "2026-11-29T15:00:02+08:00",
-        lastDeliveryStatus: "ok",
+    clientSecrets: [
+      {
+        id: "sec-docs-1",
+        lastFour: "6d18",
+        secretPreview: "ac_sec_docs_77a21e4c9f0b6d18",
+        createdBy: "周晏清",
+        createdAt: "2026-10-18T12:15:00+08:00",
+        lastUsedAt: "2026-12-06T17:20:00+08:00",
       },
-      credentials: [
-        {
-          id: "cred-docs-gh",
-          name: "Docs Hub CI OIDC",
-          type: "oidc_federation",
-          provider: "GitHub Actions",
-          subjectPattern: "repo:internal/docs-hub:ref:refs/heads/main",
-          scopes: ["config:write", "release:publish"],
-          lastUsedAt: "2026-11-29T14:59:40+08:00",
-          expiresAt: null,
-          createdAt: "2026-10-20T08:00:00+08:00",
-        },
-      ],
-      releases: [
-        {
-          id: "rel-docs-1",
-          version: "v3.1.2",
-          trigger: "manual",
-          status: "succeeded",
-          operator: "周晏清",
-          commitHash: "1e56f90",
-          summary: "同步 v3.1.2 文档权限配置",
-          createdAt: "2026-11-29T18:00:00+08:00",
-          durationSeconds: 14,
-        },
-      ],
-    },
+    ],
+    syncCredentials: [
+      {
+        id: "cred-docs-gh",
+        name: "Docs Hub GitHub Actions OIDC",
+        type: "oidc_federation",
+        subjectPattern: "repo:org/docs-hub:ref:refs/heads/main",
+        lastUsedAt: "2026-11-29T17:59:40+08:00",
+        expiresAt: null,
+        createdAt: "2026-10-20T08:00:00+08:00",
+      },
+    ],
+    activeSessions: [
+      {
+        id: "sess-docs-1",
+        userId: "u-zhouyanqing",
+        username: "周晏清",
+        loginAccount: "zhouyanqing",
+        sessionMask: "sid_7e12•••90a8",
+        clientInfo: "Edge 131 · Windows",
+        ip: "10.24.6.89",
+        lastVisitedAt: "2026-12-07T10:12:00+08:00",
+        createdAt: "2026-12-07T09:02:00+08:00",
+        expiresAt: "2026-12-08T09:02:00+08:00",
+      },
+    ],
+    activeTokens: [],
     createdAt: "2026-10-18T12:00:00+08:00",
     updatedAt: "2026-11-29T18:00:00+08:00",
   },
   {
     id: "analytics-studio",
     appKey: "internal.analytics-studio",
+    namespacePrefix: "analytics",
     name: "数据指标平台",
-    description: "经营分析看板与 SQL 自助查询工作台，目前处于停用整改阶段，等待漂移配置收敛",
-    ownerTeam: "数据智能组",
-    ownerName: "沈若琳",
+    description: "经营分析看板与 SQL 自助查询工作台，当前处于停用状态，网关将拒绝流量进入",
     status: "disabled",
-    authMode: "hybrid",
-    sessionMaxAgeMinutes: 180,
-    autoProvisionUser: false,
-    requireMfaForAdmin: true,
-    trustedOrigins: ["https://bi.internal.local"],
-    baseUrl: "https://bi.internal.local",
-    callbackPath: "/auth/callback",
-    logoutWebhookUrl: "https://bi.internal.local/auth/logout",
-    deployment: {
-      configVersion: "v0.9.4",
-      commitHash: "88f10d4",
-      syncStatus: "drifted",
-      autoSync: false,
-      lastSyncedAt: "2026-12-02T09:30:00+08:00",
-      lastSyncedBy: "沈若琳",
-      pendingChangesCount: 1,
-    },
-    permissions: {
-      user: ["openid", "metrics:dashboard:read"],
-      app: ["metrics:dashboard:read"],
-    },
-    cicd: {
-      webhook: {
-        enabled: false,
-        repoUrl: "https://git.internal.local/data/analytics-studio",
-        configPath: "auth-center.yaml",
-        branchFilter: "main",
-        webhookUrl: "https://auth.internal.local/api/internal-apps/analytics-studio/cicd/webhook",
-        signingSecret: "whsec_bi_07c4e91f88a34510",
-        autoSync: false,
-        requireApproval: true,
-        lastDeliveryAt: "2026-11-26T16:40:00+08:00",
-        lastDeliveryStatus: "error",
+    baseUrl: "https://bi.corp.internal.local",
+    tokenTtlMinutes: 15,
+    apiPathPrefix: "/api",
+    publicPaths: ["/health"],
+    trustedOrigins: ["https://bi.corp.internal.local"],
+    scopeManifestPath: "scopes.json",
+    repoUrl: "https://github.com/org/analytics-studio",
+    branchFilter: "main",
+    publishedScopes: [
+      {
+        key: "analytics:dashboard:read",
+        name: "查询经营指标看板",
+        description: "访问脱敏后的业务聚合指标与趋势分析看板",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "GET", path: "/api/dashboards/*", summary: "获取指标看板配置与聚合图表数据" },
+        ],
       },
-      credentials: [
-        {
-          id: "cred-bi-token",
-          name: "BI Deploy Key",
-          type: "deploy_token",
-          provider: "Internal Runner",
-          tokenLastFour: "c19e",
-          secretPreview: "ac_live_bi_71a9b3d02f4ec19e",
-          scopes: ["config:write"],
-          lastUsedAt: "2026-11-26T16:44:00+08:00",
-          expiresAt: "2027-03-01T00:00:00+08:00",
-          createdAt: "2026-11-05T14:00:00+08:00",
-        },
-      ],
-      releases: [
-        {
-          id: "rel-bi-1",
-          version: "v0.9.4",
-          trigger: "manual",
-          status: "succeeded",
-          operator: "沈若琳",
-          commitHash: "c338a12",
-          summary: "收紧 warehouse:sql 角色范围至管理员",
-          createdAt: "2026-12-02T09:30:00+08:00",
-          durationSeconds: 16,
-        },
-        {
-          id: "rel-bi-2",
-          version: "v0.9.3",
-          trigger: "webhook",
-          status: "failed",
-          operator: "Webhook",
-          commitHash: "88f10d4",
-          summary: "回调地址与仓库声明存在差异，产生配置漂移",
-          createdAt: "2026-11-26T16:45:00+08:00",
-          durationSeconds: 9,
-        },
-      ],
+      {
+        key: "analytics:sql:query",
+        name: "执行明文数仓 SQL 查询",
+        description: "执行自定义数仓查询并读取明细数据表字段",
+        supportedIdentities: ["user", "app"],
+        routes: [
+          { method: "POST", path: "/api/sql/query", summary: "提交只读 SQL 查询并返回结果集" },
+        ],
+      },
+    ],
+    scopeSyncHistory: [
+      {
+        id: "sync-bi-1",
+        commitHash: "88f10d4",
+        status: "failed",
+        manifestPath: "scopes.json",
+        summary: "Scope 前缀校验失败，已拦截同步",
+        addedCount: 0,
+        updatedCount: 0,
+        removedCount: 0,
+        errorMessage: "不允许声明非 analytics: 前缀的 Scope（检测到 warehouse:sql:query）",
+        createdAt: "2026-12-02T09:30:00+08:00",
+      },
+      {
+        id: "sync-bi-2",
+        commitHash: "c338a12",
+        status: "succeeded",
+        manifestPath: "scopes.json",
+        summary: "初始化 2 项指标查询 Scope 与路由",
+        addedCount: 2,
+        updatedCount: 0,
+        removedCount: 0,
+        createdAt: "2026-11-26T16:45:00+08:00",
+      },
+    ],
+    permissions: {
+      user: ["openid", "analytics:dashboard:read"],
+      app: ["analytics:dashboard:read"],
     },
+    clientSecrets: [
+      {
+        id: "sec-bi-1",
+        lastFour: "e409",
+        secretPreview: "ac_sec_bi_55b0f218c7d9e409",
+        createdBy: "沈若琳",
+        createdAt: "2026-11-02T11:10:00+08:00",
+        lastUsedAt: "2026-11-26T16:44:00+08:00",
+      },
+    ],
+    syncCredentials: [
+      {
+        id: "cred-bi-token",
+        name: "BI GitHub Deploy Token",
+        type: "deploy_token",
+        tokenLastFour: "c19e",
+        secretPreview: "ac_sync_bi_71a9b3d02f4ec19e",
+        lastUsedAt: "2026-12-02T09:29:45+08:00",
+        expiresAt: "2027-03-01T00:00:00+08:00",
+        createdAt: "2026-11-05T14:00:00+08:00",
+      },
+    ],
+    activeSessions: [],
+    activeTokens: [],
     createdAt: "2026-11-02T11:00:00+08:00",
     updatedAt: "2026-12-02T09:30:00+08:00",
   },
 ];
 
-export function getOverallSyncState(app: InternalApp): EnvSyncStatus {
-  return app.deployment.syncStatus;
+export function deriveNamespacePrefix(appKey: string): string {
+  const stripped = appKey.trim().replace(/^internal\./, "").toLowerCase();
+  const segment = stripped.split(/[.-]/).find(Boolean) ?? "app";
+  return segment.replace(/[^a-z0-9_]/g, "") || "app";
 }
 
-export function bumpPatchVersion(version: string): string {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
-  if (!match) return "v1.0.1";
-  return `v${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
+export function getScopeSyncStatus(app: Pick<InternalApp, "scopeSyncHistory">): ScopeSyncStatus {
+  const latest = app.scopeSyncHistory[0];
+  if (!latest) return "never";
+  return latest.status === "succeeded" ? "synced" : "failed";
 }
 
 export function randomShortHash(): string {
@@ -759,17 +779,68 @@ export function randomShortHash(): string {
     .padStart(7, "0");
 }
 
-export function getCatalogScopeByKey(key: string): CatalogScope | undefined {
-  return CATALOG_SCOPE_MAP.get(key);
+export function buildScopeCatalog(
+  apps: readonly Pick<InternalApp, "id" | "name" | "baseUrl" | "publishedScopes">[],
+): CatalogScope[] {
+  const catalog: CatalogScope[] = PLATFORM_PUBLISHED_SCOPES.map((scope) => ({
+    ...scope,
+    providerId: PLATFORM_SCOPE_PROVIDER_ID,
+    providerName: "平台",
+    providerKind: "platform",
+  }));
+
+  const seen = new Set<string>();
+  const sourceApps = apps.length > 0 ? apps : INITIAL_INTERNAL_APPS;
+
+  for (const app of sourceApps) {
+    if (seen.has(app.id)) continue;
+    seen.add(app.id);
+    for (const scope of app.publishedScopes) {
+      catalog.push({
+        key: scope.key,
+        name: scope.name,
+        description: scope.description,
+        supportedIdentities: scope.supportedIdentities,
+        routes: scope.routes,
+        providerId: app.id,
+        providerName: app.name,
+        providerKind: "app",
+        providerBaseUrl: app.baseUrl,
+      });
+    }
+  }
+
+  return catalog;
 }
 
-export function normalizePermissionGrants(grants: AppPermissionGrants): AppPermissionGrants {
+const DEFAULT_CATALOG_SCOPE_MAP = new Map(
+  buildScopeCatalog(INITIAL_INTERNAL_APPS).map((item) => [item.key, item]),
+);
+
+export function getCatalogScopeByKey(
+  key: string,
+  catalog?: readonly CatalogScope[],
+): CatalogScope | undefined {
+  if (catalog) {
+    return catalog.find((item) => item.key === key);
+  }
+  return DEFAULT_CATALOG_SCOPE_MAP.get(key);
+}
+
+export function normalizePermissionGrants(
+  grants: AppPermissionGrants,
+  catalog?: readonly CatalogScope[],
+): AppPermissionGrants {
+  const lookup = catalog
+    ? new Map(catalog.map((item) => [item.key, item]))
+    : DEFAULT_CATALOG_SCOPE_MAP;
+
   const validUser = grants.user.filter((key) => {
-    const scope = CATALOG_SCOPE_MAP.get(key);
+    const scope = lookup.get(key);
     return Boolean(scope?.supportedIdentities.includes("user"));
   });
   const validApp = grants.app.filter((key) => {
-    const scope = CATALOG_SCOPE_MAP.get(key);
+    const scope = lookup.get(key);
     return Boolean(scope?.supportedIdentities.includes("app"));
   });
 
@@ -778,257 +849,232 @@ export function normalizePermissionGrants(grants: AppPermissionGrants): AppPermi
   return { user, app };
 }
 
-export function buildPermissionsJson(app: InternalApp): string {
-  return JSON.stringify(
-    {
-      scopes: {
-        user: app.permissions.user,
-        app: app.permissions.app,
-      },
-    },
-    null,
-    2,
-  );
-}
-
-export type ParsedPermissionsResult =
-  | {
-      ok: true;
-      user: string[];
-      app: string[];
-      ignored: string[];
-    }
-  | {
-      ok: false;
-      error: string;
-    };
-
-export function parsePermissionsJson(
-  raw: string,
-  activeIdentity: ScopeIdentity,
-): ParsedPermissionsResult {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return { ok: false, error: "请粘贴权限 JSON 内容" };
-  }
-
-  let parsed: unknown;
+export function buildDefaultOidcSubject(
+  app: Pick<InternalApp, "id" | "repoUrl" | "branchFilter">,
+): string {
+  let ownerRepo = `org/${app.id}`;
   try {
-    parsed = JSON.parse(trimmed);
+    const parsed = new URL(app.repoUrl);
+    const segments = parsed.pathname
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/\.git$/i, "")
+      .split("/")
+      .filter(Boolean);
+    if (segments.length >= 2) {
+      ownerRepo = `${segments[segments.length - 2]}/${segments[segments.length - 1]}`;
+    }
   } catch {
-    return { ok: false, error: "JSON 格式无效，请检查括号与引号" };
+    // Keep fallback owner/repo
   }
-
-  let rawUser: unknown[] = [];
-  let rawApp: unknown[] = [];
-
-  if (Array.isArray(parsed)) {
-    if (activeIdentity === "user") rawUser = parsed;
-    else rawApp = parsed;
-  } else if (parsed && typeof parsed === "object") {
-    const record = parsed as Record<string, unknown>;
-    const source =
-      record.scopes && typeof record.scopes === "object" && !Array.isArray(record.scopes)
-        ? (record.scopes as Record<string, unknown>)
-        : record;
-    if (Array.isArray(source.user)) rawUser = source.user;
-    if (Array.isArray(source.app)) rawApp = source.app;
-    if (!Array.isArray(source.user) && !Array.isArray(source.app)) {
-      return {
-        ok: false,
-        error: "请提供包含 user / app 数组的权限对象或权限标识数组",
-      };
-    }
-  } else {
-    return { ok: false, error: "不支持的 JSON 结构" };
-  }
-
-  const ignored: string[] = [];
-  const user: string[] = [];
-  const app: string[] = [];
-
-  for (const item of rawUser) {
-    if (typeof item !== "string") continue;
-    const key = item.trim();
-    if (!key) continue;
-    const scope = CATALOG_SCOPE_MAP.get(key);
-    if (scope?.supportedIdentities.includes("user")) {
-      if (!user.includes(key)) user.push(key);
-    } else {
-      ignored.push(`user:${key}`);
-    }
-  }
-
-  for (const item of rawApp) {
-    if (typeof item !== "string") continue;
-    const key = item.trim();
-    if (!key) continue;
-    const scope = CATALOG_SCOPE_MAP.get(key);
-    if (scope?.supportedIdentities.includes("app")) {
-      if (!app.includes(key)) app.push(key);
-    } else {
-      ignored.push(`app:${key}`);
-    }
-  }
-
-  return { ok: true, user, app, ignored };
+  const branch = app.branchFilter.trim() || "main";
+  return `repo:${ownerRepo}:ref:refs/heads/${branch}`;
 }
 
-export function buildReleaseDiff(app: InternalApp, release: CiCdReleaseRecord): string {
-  const userScopes = app.permissions.user;
-  const appScopes = app.permissions.app;
-  const approvalScopes = Array.from(new Set([...userScopes, ...appScopes])).filter((key) =>
-    Boolean(CATALOG_SCOPE_MAP.get(key)?.requireApproval),
-  );
+export function buildIntegrationSnippet(
+  app: InternalApp,
+  template: "scopes" | "github" | "traefik" | "m2m",
+  authOrigin = "https://auth.corp.internal.local",
+): string {
+  const cleanAuthOrigin = authOrigin.replace(/\/+$/, "");
 
-  if (
-    release.version === app.deployment.configVersion &&
-    release.commitHash === app.deployment.commitHash &&
-    app.deployment.syncStatus === "synced"
-  ) {
+  if (template === "m2m") {
+    const defaultScope = app.permissions.app.join(" ") || `${app.namespacePrefix}:read`;
     return [
-      `--- active (${app.deployment.configVersion} #${app.deployment.commitHash})`,
-      `+++ release (${release.version} #${release.commitHash})`,
-      "@@ 配置状态一致，当前无待同步差异 @@",
-      `  appKey: "${app.appKey}"`,
-      `  authMode: "${app.authMode}"`,
-      `  callbackUrl: "${app.baseUrl}${app.callbackPath}"`,
-      `  userScopes: ${JSON.stringify(userScopes)}`,
-      `  appScopes: ${JSON.stringify(appScopes)}`,
+      `// 零依赖 M2M 客户端（内存缓存 + 过期前 60s 自动刷新 + 并发去重）`,
+      `const tokenCache = new Map();`,
+      `const inflight = new Map();`,
+      ``,
+      `export async function getM2MToken(scope = "${defaultScope}") {`,
+      `  const cached = tokenCache.get(scope);`,
+      `  if (cached && cached.expiresAt - Date.now() > 60_000) return cached.token;`,
+      `  if (inflight.has(scope)) return inflight.get(scope);`,
+      ``,
+      `  const req = fetch("${cleanAuthOrigin}/oauth/token", {`,
+      `    method: "POST",`,
+      `    headers: { "Content-Type": "application/x-www-form-urlencoded" },`,
+      `    body: new URLSearchParams({`,
+      `      grant_type: "client_credentials",`,
+      `      client_id: process.env.AUTH_CLIENT_ID ?? "${app.appKey}",`,
+      `      client_secret: process.env.AUTH_CLIENT_SECRET ?? "",`,
+      `      scope,`,
+      `    }),`,
+      `  })`,
+      `    .then(async (res) => {`,
+      `      if (!res.ok) throw new Error(\`Token exchange failed: \${res.status}\`);`,
+      `      const data = await res.json();`,
+      `      tokenCache.set(scope, {`,
+      `        token: data.access_token,`,
+      `        expiresAt: Date.now() + data.expires_in * 1000,`,
+      `      });`,
+      `      return data.access_token;`,
+      `    })`,
+      `    .finally(() => inflight.delete(scope));`,
+      ``,
+      `  inflight.set(scope, req);`,
+      `  return req;`,
+      `}`,
+      ``,
+      `// 经 Traefik 网关调用目标子应用`,
+      `export async function callInternalApi(url, scope = "${defaultScope}", init = {}) {`,
+      `  const token = await getM2MToken(scope);`,
+      `  return fetch(url, {`,
+      `    ...init,`,
+      `    headers: { ...init.headers, Authorization: \`Bearer \${token}\` },`,
+      `  });`,
+      `}`,
     ].join("\n");
   }
 
-  return [
-    `--- active (${app.deployment.configVersion} #${app.deployment.commitHash})`,
-    `+++ release (${release.version} #${release.commitHash})`,
-    "@@ 配置版本与权限策略变更 @@",
-    `- "version": "${app.deployment.configVersion}",`,
-    `+ "version": "${release.version}",`,
-    `  "authMode": "${app.authMode}",`,
-    `  "sessionMaxAgeMinutes": ${app.sessionMaxAgeMinutes},`,
-    `- "approvalScopesCount": ${Math.max(0, approvalScopes.length - 1)},`,
-    `+ "approvalScopes": ${JSON.stringify(approvalScopes)},`,
-    `  "callbackUrl": "${app.baseUrl}${app.callbackPath}",`,
-    `+ "userScopes": ${JSON.stringify(userScopes)},`,
-    `+ "appScopes": ${JSON.stringify(appScopes)}`,
-  ].join("\n");
-}
+  if (template === "scopes") {
+    const scopes =
+      app.publishedScopes.length > 0
+        ? app.publishedScopes
+        : [
+            {
+              key: `${app.namespacePrefix}:item:read`,
+              name: "读取业务数据",
+              description: "读取当前子应用的核心资源列表",
+              supportedIdentities: ["user", "app"],
+              routes: [
+                { method: "GET", path: "/api/items/*", summary: "分页查询核心业务数据列表" },
+              ],
+            },
+          ];
 
-export function buildCiCdSnippet(app: InternalApp, template: "github" | "gitlab" | "manifest"): string {
-  if (template === "manifest") {
-    const userLines = app.permissions.user.map((key) => `      - ${key}`).join("\n");
-    const appLines =
-      app.permissions.app.length > 0
-        ? app.permissions.app.map((key) => `      - ${key}`).join("\n")
-        : "      []";
-    return [
-      `apiVersion: auth-center.internal/v1`,
-      `kind: InternalApplication`,
-      `metadata:`,
-      `  appKey: ${app.appKey}`,
-      `spec:`,
-      `  authMode: ${app.authMode}`,
-      `  sessionMaxAgeMinutes: ${app.sessionMaxAgeMinutes}`,
-      `  requireMfaForAdmin: ${app.requireMfaForAdmin}`,
-      `  baseUrl: ${app.baseUrl}`,
-      `  callbackPath: ${app.callbackPath}`,
-      `  permissions:`,
-      `    user:`,
-      userLines,
-      `    app:`,
-      appLines,
-    ].join("\n");
+    return JSON.stringify(
+      {
+        app: app.appKey,
+        namespace: app.namespacePrefix,
+        scopes: scopes.map((scope) => ({
+          key: scope.key,
+          name: scope.name,
+          description: scope.description,
+          supportedIdentities: scope.supportedIdentities,
+          routes: scope.routes,
+        })),
+      },
+      null,
+      2,
+    );
   }
 
-  if (template === "gitlab") {
-    return [
-      `sync_auth_center:`,
-      `  stage: deploy`,
-      `  image: registry.internal.local/platform/auth-cli:v1`,
-      `  id_tokens:`,
-      `    AUTH_CENTER_OIDC_TOKEN:`,
-      `      aud: https://auth.internal.local`,
-      `  rules:`,
-      `    - if: $CI_COMMIT_BRANCH == "${app.cicd.webhook.branchFilter}"`,
-      `  script:`,
-      `    - authctl login --oidc-token "$AUTH_CENTER_OIDC_TOKEN"`,
-      `    - authctl app sync --app ${app.appKey} --file ${app.cicd.webhook.configPath}`,
-    ].join("\n");
+  if (template === "github") {
+    const useOidc = app.syncCredentials.some((item) => item.type === "oidc_federation");
+    const lines = [
+      `name: Deploy & Sync Auth Scopes`,
+      `on:`,
+      `  push:`,
+      `    branches: ["${app.branchFilter || "main"}"]`,
+      `    paths: ["${app.scopeManifestPath}"]`,
+      `permissions:`,
+      `  contents: read`,
+      ...(useOidc ? [`  id-token: write`] : []),
+      `jobs:`,
+      `  sync-and-deploy:`,
+      `    runs-on: ubuntu-latest`,
+      `    steps:`,
+      `      - uses: actions/checkout@v4`,
+      ``,
+      `      - name: Sync ${app.scopeManifestPath} to Auth Center`,
+      `        env:`,
+      `          AUTH_CENTER_URL: ${cleanAuthOrigin}`,
+      ...(useOidc
+        ? []
+        : [`          SYNC_TOKEN: \${{ secrets.AUTH_CENTER_SYNC_TOKEN }}`]),
+      `        run: |`,
+      ...(useOidc
+        ? [
+            `          OIDC_JWT=$(curl -fsSL -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${cleanAuthOrigin}" | jq -r '.value')`,
+            `          curl -fsSL -X PUT "$AUTH_CENTER_URL/internal/scopes/sync" \\`,
+            `            -H "Authorization: Bearer $OIDC_JWT" \\`,
+            `            -H "Content-Type: application/json" \\`,
+            `            --data-binary @"${app.scopeManifestPath}"`,
+          ]
+        : [
+            `          curl -fsSL -X PUT "$AUTH_CENTER_URL/internal/scopes/sync" \\`,
+            `            -H "Authorization: Bearer $SYNC_TOKEN" \\`,
+            `            -H "Content-Type: application/json" \\`,
+            `            --data-binary @"${app.scopeManifestPath}"`,
+          ]),
+      ``,
+      `      - name: Build & Deploy Docker Service`,
+      `        run: |`,
+      `          docker compose -f compose.yaml up -d --build ${app.id}`,
+    ];
+    return lines.join("\n");
+  }
+
+  let host = `${app.namespacePrefix}.corp.internal.local`;
+  try {
+    host = new URL(app.baseUrl).host || host;
+  } catch {
+    // Keep derived host fallback
   }
 
   return [
-    `name: Sync Auth Center Config`,
-    `on:`,
-    `  push:`,
-    `    branches: ["${app.cicd.webhook.branchFilter}"]`,
-    `    paths: ["${app.cicd.webhook.configPath}"]`,
-    `permissions:`,
-    `  id-token: write`,
-    `  contents: read`,
-    `jobs:`,
-    `  sync-config:`,
-    `    runs-on: ubuntu-latest`,
-    `    steps:`,
-    `      - uses: actions/checkout@v4`,
-    `      - uses: internal/auth-center-sync@v2`,
-    `        with:`,
-    `          app-key: ${app.appKey}`,
-    `          config-path: ${app.cicd.webhook.configPath}`,
+    `services:`,
+    `  ${app.id}:`,
+    `    image: registry.internal.local/${app.id}:latest`,
+    `    networks:`,
+    `      - internal-net`,
+    `    environment:`,
+    `      AUTH_CLIENT_ID: ${app.appKey}`,
+    `      AUTH_CLIENT_SECRET: \${AUTH_CLIENT_SECRET}`,
+    `    healthcheck:`,
+    `      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]`,
+    `      interval: 5s`,
+    `      timeout: 3s`,
+    `      retries: 3`,
+    `    labels:`,
+    `      - "traefik.enable=true"`,
+    `      - "traefik.http.routers.${app.id}.rule=Host(\`${host}\`)"`,
+    `      - "traefik.http.routers.${app.id}.entrypoints=websecure"`,
+    `      - "traefik.http.routers.${app.id}.tls=true"`,
+    `      - "traefik.http.routers.${app.id}.middlewares=node-forward-auth@file"`,
+    `      - "traefik.http.services.${app.id}.loadbalancer.server.port=3000"`,
   ].join("\n");
 }
 
-export function buildAuthorizeExample(app: InternalApp): string {
-  const userScopes = app.permissions.user;
-  const scopeValue = userScopes.length > 0 ? userScopes.join("%20") : "openid";
-  const redirectUri = encodeURIComponent(`${app.baseUrl}${app.callbackPath}`);
-
-  return [
-    `GET https://auth.internal.local/oauth/authorize`,
-    `  ?app_key=${app.appKey}`,
-    `  &response_type=code`,
-    `  &scope=${scopeValue}`,
-    `  &redirect_uri=${redirectUri}`,
-  ].join("\n");
-}
-
-export function buildAppTokenExample(app: InternalApp): string {
+export function buildAppTokenExample(
+  app: InternalApp,
+  authOrigin = "https://auth.corp.internal.local",
+): string {
+  const cleanAuthOrigin = authOrigin.replace(/\/+$/, "");
   const appScopes = app.permissions.app;
   const lines = [
-    `POST https://auth.internal.local/oauth/token`,
+    `# 1. 服务端使用 client_credentials 换取 M2M 令牌`,
+    `POST ${cleanAuthOrigin}/oauth/token`,
     `Content-Type: application/x-www-form-urlencoded`,
     ``,
     `grant_type=client_credentials`,
     `  &client_id=${app.appKey}`,
-    `  &client_secret=<APP_SECRET>`,
+    `  &client_secret=<CLIENT_SECRET>`,
   ];
+
   if (appScopes.length > 0) {
     lines.push(`  &scope=${appScopes.join("%20")}`);
+    lines.push(``);
+    lines.push(`# 2. 携带 Bearer 令牌经 Traefik 网关调用目标子应用`);
+    lines.push(`GET https://target.corp.internal.local/api/...`);
+    lines.push(`Authorization: Bearer <ACCESS_TOKEN>`);
   } else {
     lines.push(`# 暂未开通任何应用身份 Scope`);
   }
   return lines.join("\n");
 }
 
-export function getReleaseStages(record: CiCdReleaseRecord): ReleaseStageStep[] {
-  const stepLabels = [
-    { id: "validate", label: "声明校验" },
-    { id: "deps", label: "依赖检查" },
-    { id: "scopes", label: "Scope 审计" },
-    { id: "diff", label: "差异对比" },
-    { id: "approval", label: "人工审批" },
-    { id: "dispatch", label: "配置下发" },
-    { id: "health", label: "健康检查" },
-  ];
-
-  if (record.status === "failed") {
-    return stepLabels.map((step, index) => ({
-      ...step,
-      status: index < 3 ? "done" : index === 3 ? "failed" : "skipped",
-    }));
-  }
-
-  return stepLabels.map((step) => ({
-    ...step,
-    status: "done",
-  }));
+export function buildGatewayHeadersExample(app: InternalApp): string {
+  return [
+    `// Traefik ForwardAuth 校验通过后，向子应用注入可信请求头`,
+    `// 子应用无需引入任何 OAuth / JWT 依赖，直接读取请求头即可`,
+    ``,
+    `X-User-Id: u-linzhiyuan          // 浏览器 Cookie 访问时为当前登录用户 ID`,
+    `X-Client-Id: ${app.appKey}       // M2M 调用时为调用方应用标识`,
+    `X-Scopes: ${app.permissions.user.slice(0, 3).join(" ")}`,
+    ``,
+    `// Node.js 业务接口示例`,
+    `const userId = req.headers["x-user-id"];`,
+    `const clientId = req.headers["x-client-id"];`,
+    `const scopes = (req.headers["x-scopes"] ?? "").split(" ").filter(Boolean);`,
+  ].join("\n");
 }

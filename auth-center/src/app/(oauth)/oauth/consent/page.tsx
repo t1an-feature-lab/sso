@@ -385,6 +385,7 @@ export default async function ConsentPage({
                           type='checkbox'
                           name='scope'
                           value={scope}
+                          defaultChecked
                           className='consent-checkbox'
                         />
                       </label>

@@ -2,19 +2,20 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import {
-  bumpPatchVersion,
+  buildScopeCatalog,
+  deriveNamespacePrefix,
   getCatalogScopeByKey,
   INITIAL_INTERNAL_APPS,
   normalizePermissionGrants,
+  normalizeScopeEndpoint,
   randomShortHash,
-  type CiCdCredential,
-  type CiCdWebhookConfig,
+  type GitHubSyncCredential,
   type InternalApp,
+  type InternalAppClientSecret,
   type ScopeIdentity,
-  type SsoAuthMode,
 } from "@/common/internal-apps-mock";
 
-const STORAGE_KEY = "sso:admin:internal-apps:v5";
+const STORAGE_KEY = "sso:admin:internal-apps:v10";
 
 let appsState: InternalApp[] = INITIAL_INTERNAL_APPS;
 let hydratedFromStorage = false;
@@ -41,18 +42,32 @@ function persist(nextApps: InternalApp[]) {
 function normalizeApp(app: InternalApp): InternalApp {
   return {
     ...app,
-    deployment: {
-      ...app.deployment,
-      autoSync: app.deployment.autoSync ?? true,
-    },
-    cicd: {
-      ...app.cicd,
-      webhook: {
-        ...app.cicd.webhook,
-        autoSync: app.cicd.webhook.autoSync ?? true,
-        requireApproval: app.cicd.webhook.requireApproval ?? true,
-      },
-    },
+    namespacePrefix: app.namespacePrefix || deriveNamespacePrefix(app.appKey),
+    tokenTtlMinutes: app.tokenTtlMinutes ?? 15,
+    apiPathPrefix: app.apiPathPrefix || "/api",
+    publicPaths: Array.isArray(app.publicPaths) ? app.publicPaths : ["/health"],
+    trustedOrigins: Array.isArray(app.trustedOrigins) ? app.trustedOrigins : [app.baseUrl],
+    scopeManifestPath: app.scopeManifestPath || "scopes.json",
+    repoUrl: app.repoUrl || `https://github.com/org/${app.id}`,
+    branchFilter: app.branchFilter || "main",
+    publishedScopes: Array.isArray(app.publishedScopes)
+      ? app.publishedScopes.map((scope) => ({
+          ...scope,
+          routes: Array.isArray(scope.routes)
+            ? scope.routes.map((route) => normalizeScopeEndpoint(route))
+            : [],
+        }))
+      : [],
+    scopeSyncHistory: Array.isArray(app.scopeSyncHistory) ? app.scopeSyncHistory : [],
+    clientSecrets: Array.isArray(app.clientSecrets) ? app.clientSecrets : [],
+    syncCredentials: Array.isArray(app.syncCredentials) ? app.syncCredentials : [],
+    activeSessions: Array.isArray(app.activeSessions) ? app.activeSessions : [],
+    activeTokens: Array.isArray(app.activeTokens)
+      ? app.activeTokens.map((token) => ({
+          ...token,
+          secretLastFour: token.secretLastFour || app.clientSecrets?.[0]?.lastFour || "0000",
+        }))
+      : [],
   };
 }
 
@@ -68,7 +83,7 @@ function hydrateOnce() {
         (item) =>
           item &&
           typeof item.baseUrl === "string" &&
-          Boolean(item.deployment) &&
+          typeof item.appKey === "string" &&
           Boolean(item.permissions) &&
           Array.isArray(item.permissions.user) &&
           Array.isArray(item.permissions.app),
@@ -118,92 +133,70 @@ export type CreateInternalAppInput = {
   name: string;
   appKey: string;
   description: string;
-  authMode: SsoAuthMode;
   baseUrl: string;
 };
 
 export type UpdateInternalAppConfigInput = {
-  authMode: SsoAuthMode;
-  sessionMaxAgeMinutes: number;
-  autoProvisionUser: boolean;
-  requireMfaForAdmin: boolean;
-  trustedOrigins: string[];
+  tokenTtlMinutes: number;
+  apiPathPrefix: string;
+  publicPaths: string[];
   baseUrl: string;
-  callbackPath: string;
-  logoutWebhookUrl: string;
+  trustedOrigins: string[];
 };
 
-export type CreateCredentialInput = {
+export type CreateSyncCredentialInput = {
   name: string;
-  type: CiCdCredential["type"];
-  provider: CiCdCredential["provider"];
+  type: GitHubSyncCredential["type"];
   subjectPattern?: string;
-  scopes: string[];
 };
 
 export function createApp(input: CreateInternalAppInput): InternalApp {
   const now = new Date().toISOString();
-  const slugBase = input.appKey.replace(/^internal\./, "").replace(/[^a-z0-9-]/gi, "-").toLowerCase();
-  const uniqueSuffix = appsState.some((item) => item.id === slugBase) ? `-${Date.now().toString(36).slice(-4)}` : "";
+  const cleanKey = input.appKey.trim();
+  const slugBase = cleanKey.replace(/^internal\./, "").replace(/[^a-z0-9-]/gi, "-").toLowerCase();
+  const uniqueSuffix = appsState.some((item) => item.id === slugBase)
+    ? `-${Date.now().toString(36).slice(-4)}`
+    : "";
   const id = `${slugBase || "app"}${uniqueSuffix}`;
   const cleanBaseUrl = input.baseUrl.trim().replace(/\/+$/, "");
-  const commitHash = randomShortHash();
+  const namespacePrefix = deriveNamespacePrefix(cleanKey);
+  const secretTail = randomShortHash().slice(0, 4);
 
   const created: InternalApp = {
     id,
-    appKey: input.appKey.trim(),
+    appKey: cleanKey,
+    namespacePrefix,
     name: input.name.trim(),
-    description: input.description.trim() || "通过 Auth Center 统一身份认证与权限编排接入的内部子应用",
+    description:
+      input.description.trim() || "通过 Traefik ForwardAuth 与认证中心接入的内部子应用",
     status: "active",
-    authMode: input.authMode,
-    sessionMaxAgeMinutes: 480,
-    autoProvisionUser: true,
-    requireMfaForAdmin: true,
-    trustedOrigins: [cleanBaseUrl],
     baseUrl: cleanBaseUrl,
-    callbackPath: "/api/auth/sso/callback",
-    logoutWebhookUrl: `${cleanBaseUrl}/api/auth/sso/logout`,
-    deployment: {
-      configVersion: "v0.1.0",
-      commitHash,
-      syncStatus: "synced",
-      autoSync: true,
-      lastSyncedAt: now,
-      lastSyncedBy: "admin",
-      pendingChangesCount: 0,
-    },
+    tokenTtlMinutes: 15,
+    apiPathPrefix: "/api",
+    publicPaths: ["/health"],
+    trustedOrigins: [cleanBaseUrl],
+    scopeManifestPath: "scopes.json",
+    repoUrl: `https://github.com/org/${slugBase || id}`,
+    branchFilter: "main",
+    publishedScopes: [],
+    scopeSyncHistory: [],
     permissions: {
       user: ["openid", "profile"],
       app: [],
     },
-    cicd: {
-      webhook: {
-        enabled: false,
-        repoUrl: `https://git.internal.local/platform/${slugBase || id}`,
-        configPath: "auth-center.yaml",
-        branchFilter: "main",
-        webhookUrl: `https://auth.internal.local/api/internal-apps/${id}/cicd/webhook`,
-        signingSecret: `whsec_${id.replace(/[^a-z0-9]/g, "")}_${randomShortHash()}`,
-        autoSync: true,
-        requireApproval: true,
-        lastDeliveryAt: null,
-        lastDeliveryStatus: null,
+    clientSecrets: [
+      {
+        id: `sec-${id}-${Date.now().toString(36)}`,
+        lastFour: secretTail,
+        secretPreview: `ac_sec_${namespacePrefix.slice(0, 6)}_${randomShortHash()}${secretTail}`,
+        createdBy: "admin",
+        createdAt: now,
+        lastUsedAt: null,
       },
-      credentials: [],
-      releases: [
-        {
-          id: `rel-${id}-${Date.now()}`,
-          version: "v0.1.0",
-          trigger: "manual",
-          status: "succeeded",
-          operator: "admin",
-          commitHash,
-          summary: "初始化子应用基础配置与默认 Scopes",
-          createdAt: now,
-          durationSeconds: 8,
-        },
-      ],
-    },
+    ],
+    syncCredentials: [],
+    activeSessions: [],
+    activeTokens: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -216,11 +209,6 @@ export function updateAppConfig(id: string, input: UpdateInternalAppConfigInput)
   updateAppById(id, (app) => ({
     ...app,
     ...input,
-    deployment: {
-      ...app.deployment,
-      syncStatus: app.deployment.syncStatus === "synced" ? "pending" : app.deployment.syncStatus,
-      pendingChangesCount: Math.max(1, app.deployment.pendingChangesCount),
-    },
   }));
 }
 
@@ -247,201 +235,115 @@ export function deleteApp(id: string) {
 
 export function grantScopes(appId: string, identity: ScopeIdentity, keys: string[]) {
   if (keys.length === 0) return;
-  updateAppById(appId, (app) => {
-    const nextPermissions = normalizePermissionGrants({
-      ...app.permissions,
-      [identity]: [...app.permissions[identity], ...keys],
-    });
-    return {
-      ...app,
-      permissions: nextPermissions,
-      deployment: {
-        ...app.deployment,
-        syncStatus: "pending",
-        pendingChangesCount: app.deployment.pendingChangesCount + 1,
+  const catalog = buildScopeCatalog(appsState);
+  updateAppById(appId, (app) => ({
+    ...app,
+    permissions: normalizePermissionGrants(
+      {
+        ...app.permissions,
+        [identity]: [...app.permissions[identity], ...keys],
       },
-    };
-  });
+      catalog,
+    ),
+  }));
 }
 
 export function revokeScopes(appId: string, identity: ScopeIdentity, keys: string[]) {
   if (keys.length === 0) return;
   const keySet = new Set(keys);
+  const catalog = buildScopeCatalog(appsState);
   updateAppById(appId, (app) => {
     const filtered = app.permissions[identity].filter((key) => {
       if (!keySet.has(key)) return true;
-      if (identity === "user" && getCatalogScopeByKey(key)?.isRequiredForUser) {
+      if (identity === "user" && getCatalogScopeByKey(key, catalog)?.isRequiredForUser) {
         return true;
       }
       return false;
     });
-    const nextPermissions = normalizePermissionGrants({
-      ...app.permissions,
-      [identity]: filtered,
-    });
     return {
       ...app,
-      permissions: nextPermissions,
-      deployment: {
-        ...app.deployment,
-        syncStatus: "pending",
-        pendingChangesCount: app.deployment.pendingChangesCount + 1,
-      },
-    };
-  });
-}
-
-export function applyScopeGrants(
-  appId: string,
-  patch: { user?: string[]; app?: string[] },
-  mode: "merge" | "replace",
-) {
-  updateAppById(appId, (app) => {
-    const rawUser =
-      patch.user === undefined
-        ? app.permissions.user
-        : mode === "replace"
-          ? patch.user
-          : [...app.permissions.user, ...patch.user];
-    const rawApp =
-      patch.app === undefined
-        ? app.permissions.app
-        : mode === "replace"
-          ? patch.app
-          : [...app.permissions.app, ...patch.app];
-
-    return {
-      ...app,
-      permissions: normalizePermissionGrants({
-        user: rawUser,
-        app: rawApp,
-      }),
-      deployment: {
-        ...app.deployment,
-        syncStatus: "pending",
-        pendingChangesCount: app.deployment.pendingChangesCount + 1,
-      },
-    };
-  });
-}
-
-export function toggleAutoSync(appId: string) {
-  updateAppById(appId, (app) => ({
-    ...app,
-    deployment: {
-      ...app.deployment,
-      autoSync: !app.deployment.autoSync,
-    },
-  }));
-}
-
-export function publishConfig(appId: string) {
-  const now = new Date().toISOString();
-  const commitHash = randomShortHash();
-  updateAppById(appId, (app) => {
-    const nextVersion = bumpPatchVersion(app.deployment.configVersion);
-    return {
-      ...app,
-      deployment: {
-        ...app.deployment,
-        configVersion: nextVersion,
-        commitHash,
-        syncStatus: "synced",
-        lastSyncedAt: now,
-        lastSyncedBy: "admin",
-        pendingChangesCount: 0,
-      },
-      cicd: {
-        ...app.cicd,
-        releases: [
-          {
-            id: `rel-${Date.now().toString(36)}`,
-            version: nextVersion,
-            trigger: "manual",
-            status: "succeeded",
-            operator: "admin",
-            commitHash,
-            summary: "同步最新配置与 Scopes 并完成发布",
-            createdAt: now,
-            durationSeconds: 14,
-          },
-          ...app.cicd.releases,
-        ],
-      },
-    };
-  });
-}
-
-export function rollbackRelease(appId: string, version: string, commitHash: string) {
-  const now = new Date().toISOString();
-  updateAppById(appId, (app) => ({
-    ...app,
-    deployment: {
-      ...app.deployment,
-      configVersion: version,
-      commitHash,
-      syncStatus: "synced",
-      lastSyncedAt: now,
-      lastSyncedBy: "admin",
-      pendingChangesCount: 0,
-    },
-    cicd: {
-      ...app.cicd,
-      releases: [
+      permissions: normalizePermissionGrants(
         {
-          id: `rel-${Date.now().toString(36)}`,
-          version,
-          trigger: "rollback",
-          status: "succeeded",
-          operator: "admin",
-          commitHash,
-          summary: `回滚配置至历史版本 ${version}`,
-          createdAt: now,
-          durationSeconds: 14,
+          ...app.permissions,
+          [identity]: filtered,
         },
-        ...app.cicd.releases,
-      ],
-    },
-  }));
+        catalog,
+      ),
+    };
+  });
 }
 
-export function updateWebhookConfig(appId: string, webhook: CiCdWebhookConfig) {
+export type UpdateCiCdConfigInput = {
+  repoUrl: string;
+  branchFilter: string;
+  scopeManifestPath: string;
+};
+
+export function updateCiCdConfig(appId: string, input: UpdateCiCdConfigInput) {
+  const cleanedPath = input.scopeManifestPath.trim().replace(/^\/+/, "");
+  const cleanedRepo = input.repoUrl.trim().replace(/\/+$/, "");
+  const cleanedBranch = input.branchFilter.trim() || "main";
+  if (!cleanedPath || !cleanedRepo) return;
   updateAppById(appId, (app) => ({
     ...app,
-    cicd: {
-      ...app.cicd,
-      webhook,
-    },
+    repoUrl: cleanedRepo,
+    branchFilter: cleanedBranch,
+    scopeManifestPath: cleanedPath,
   }));
 }
 
-export function testWebhookDelivery(appId: string) {
-  const now = new Date().toISOString();
-  updateAppById(appId, (app) => ({
-    ...app,
-    cicd: {
-      ...app.cicd,
-      webhook: {
-        ...app.cicd.webhook,
-        lastDeliveryAt: now,
-        lastDeliveryStatus: "ok",
-      },
-    },
-  }));
-}
-
-export function createCredential(appId: string, input: CreateCredentialInput): CiCdCredential {
+export function createClientSecret(appId: string): InternalAppClientSecret {
   const now = new Date().toISOString();
   const tail = randomShortHash().slice(0, 4);
-  const created: CiCdCredential = {
+  const appPrefix =
+    appsState
+      .find((item) => item.id === appId)
+      ?.namespacePrefix.slice(0, 6) || appId.slice(0, 6);
+
+  const created: InternalAppClientSecret = {
+    id: `sec-${Date.now().toString(36)}`,
+    lastFour: tail,
+    secretPreview: `ac_sec_${appPrefix}_${randomShortHash()}${randomShortHash()}${tail}`,
+    createdBy: "admin",
+    createdAt: now,
+    lastUsedAt: null,
+  };
+
+  updateAppById(appId, (app) => ({
+    ...app,
+    clientSecrets: [created, ...app.clientSecrets],
+  }));
+  return created;
+}
+
+export function deleteClientSecret(appId: string, secretId: string) {
+  updateAppById(appId, (app) => ({
+    ...app,
+    clientSecrets: app.clientSecrets.filter((secret) => secret.id !== secretId),
+  }));
+}
+
+export function createSyncCredential(
+  appId: string,
+  input: CreateSyncCredentialInput,
+): GitHubSyncCredential {
+  const now = new Date().toISOString();
+  const tail = randomShortHash().slice(0, 4);
+  const appPrefix =
+    appsState
+      .find((item) => item.id === appId)
+      ?.namespacePrefix.slice(0, 6) || appId.slice(0, 6);
+
+  const created: GitHubSyncCredential = {
     id: `cred-${Date.now().toString(36)}`,
     name: input.name.trim(),
     type: input.type,
-    provider: input.provider,
     subjectPattern: input.type === "oidc_federation" ? input.subjectPattern?.trim() : undefined,
     tokenLastFour: input.type === "deploy_token" ? tail : undefined,
-    secretPreview: input.type === "deploy_token" ? `ac_live_${appId.slice(0, 6)}_${randomShortHash()}${tail}` : undefined,
-    scopes: input.scopes,
+    secretPreview:
+      input.type === "deploy_token"
+        ? `ac_sync_${appPrefix}_${randomShortHash()}${tail}`
+        : undefined,
     lastUsedAt: null,
     expiresAt: input.type === "deploy_token" ? "2027-12-01T00:00:00+08:00" : null,
     createdAt: now,
@@ -449,39 +351,91 @@ export function createCredential(appId: string, input: CreateCredentialInput): C
 
   updateAppById(appId, (app) => ({
     ...app,
-    cicd: {
-      ...app.cicd,
-      credentials: [created, ...app.cicd.credentials],
-    },
+    syncCredentials: [created, ...app.syncCredentials],
   }));
   return created;
 }
 
-export function rotateCredential(appId: string, credentialId: string) {
-  const tail = randomShortHash().slice(0, 4);
+export function revokeSyncCredential(appId: string, credentialId: string) {
   updateAppById(appId, (app) => ({
     ...app,
-    cicd: {
-      ...app.cicd,
-      credentials: app.cicd.credentials.map((credential) => {
-        if (credential.id !== credentialId || credential.type !== "deploy_token") return credential;
-        return {
-          ...credential,
-          tokenLastFour: tail,
-          secretPreview: `ac_live_${appId.slice(0, 6)}_${randomShortHash()}${tail}`,
-        };
-      }),
-    },
+    syncCredentials: app.syncCredentials.filter((credential) => credential.id !== credentialId),
   }));
 }
 
-export function revokeCredential(appId: string, credentialId: string) {
+export function revokeUserSession(appId: string, sessionId: string) {
+  const targetApp = appsState.find((app) => app.id === appId);
+  const targetSession = targetApp?.activeSessions.find((session) => session.id === sessionId);
+  if (!targetSession) return;
+
+  const now = new Date().toISOString();
+  persist(
+    appsState.map((app) => {
+      const hasMatchingSession = app.activeSessions.some(
+        (session) =>
+          session.id === sessionId ||
+          (session.userId === targetSession.userId &&
+            session.sessionMask === targetSession.sessionMask),
+      );
+      if (!hasMatchingSession) return app;
+      return {
+        ...app,
+        activeSessions: app.activeSessions.filter(
+          (session) =>
+            session.id !== sessionId &&
+            !(
+              session.userId === targetSession.userId &&
+              session.sessionMask === targetSession.sessionMask
+            ),
+        ),
+        updatedAt: now,
+      };
+    }),
+  );
+}
+
+export function revokeAllUserSessions(appId: string) {
+  const targetApp = appsState.find((app) => app.id === appId);
+  if (!targetApp || targetApp.activeSessions.length === 0) return;
+
+  const sharedPairs = new Set(
+    targetApp.activeSessions.map((session) => `${session.userId}:${session.sessionMask}`),
+  );
+  const now = new Date().toISOString();
+
+  persist(
+    appsState.map((app) => {
+      if (app.id === appId) {
+        return {
+          ...app,
+          activeSessions: [],
+          updatedAt: now,
+        };
+      }
+      const nextSessions = app.activeSessions.filter(
+        (session) => !sharedPairs.has(`${session.userId}:${session.sessionMask}`),
+      );
+      if (nextSessions.length === app.activeSessions.length) return app;
+      return {
+        ...app,
+        activeSessions: nextSessions,
+        updatedAt: now,
+      };
+    }),
+  );
+}
+
+export function revokeAppToken(appId: string, tokenId: string) {
   updateAppById(appId, (app) => ({
     ...app,
-    cicd: {
-      ...app.cicd,
-      credentials: app.cicd.credentials.filter((credential) => credential.id !== credentialId),
-    },
+    activeTokens: app.activeTokens.filter((token) => token.id !== tokenId),
+  }));
+}
+
+export function revokeAllAppTokens(appId: string) {
+  updateAppById(appId, (app) => ({
+    ...app,
+    activeTokens: [],
   }));
 }
 
@@ -520,15 +474,15 @@ export function useInternalAppsStore() {
     deleteApp,
     grantScopes,
     revokeScopes,
-    applyScopeGrants,
-    toggleAutoSync,
-    publishConfig,
-    rollbackRelease,
-    updateWebhookConfig,
-    testWebhookDelivery,
-    createCredential,
-    rotateCredential,
-    revokeCredential,
+    updateCiCdConfig,
+    createClientSecret,
+    deleteClientSecret,
+    createSyncCredential,
+    revokeSyncCredential,
+    revokeUserSession,
+    revokeAllUserSessions,
+    revokeAppToken,
+    revokeAllAppTokens,
     resetDemoData,
   };
 }
